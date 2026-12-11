@@ -65,17 +65,23 @@ class Planner:
                  stop_coords: dict[str, tuple[float, float]] | None = None,
                  extra_footpaths=(), mode_buffers: dict | None = None, max_rides: int = 4,
                  bus_stops_xlsx=None, bus_route_xlsx=None, bus_service_by_route=None,
-                 bus_basic_xlsx=None, station_name_coords_csvs=()):
+                 bus_basic_xlsx=None, bus_service_xlsx=None, bus_route_id_xlsx=None,
+                 station_name_coords_csvs=()):
         from load_seoul import load as load_subway
         from stations import load_station_coords, load_station_coords_by_name
         from bus_stops import load_bus_stops
         from bus_routes import build_route_defs, load_route_stops
-        from bus_service import load_service_from_basic
+        from bus_service import load_service_2026, load_service_from_basic
 
         if bus_route_xlsx:
-            # 운행 정보: 노선 기본정보 파일(추정 배차 포함) → 직접 넣은 값이 우선
-            service = {**(load_service_from_basic(bus_basic_xlsx) if bus_basic_xlsx else {}),
-                       **(bus_service_by_route or {})}
+            # 운행 정보 우선순위: 직접 넣은 값 > 2026 노선 기본정보(공식 배차) > 2024 스냅샷(추정 배차)
+            if bus_service_xlsx and bus_route_id_xlsx:
+                service = load_service_2026(bus_service_xlsx, bus_route_id_xlsx)
+            elif bus_basic_xlsx:
+                service = load_service_from_basic(bus_basic_xlsx)
+            else:
+                service = {}
+            service = {**service, **(bus_service_by_route or {})}
             bus_defs = list(bus_defs) + build_route_defs(load_route_stops(bus_route_xlsx), service)
 
         tt, codes = load_subway(subway_csv, transfer_csv, daytype=daytype, transfer_buffer=60)

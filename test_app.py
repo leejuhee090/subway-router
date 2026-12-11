@@ -339,6 +339,52 @@ def test_basic_service_real_file_and_planner():
     assert len(with_trips) > 500, len(with_trips)
 
 
+# ---------- 2026 노선 기본정보 (공식 배차간격, 시트별 요일) ----------
+def test_service_2026_synthetic():
+    import tempfile
+    import openpyxl
+    from bus_service import load_service_2026
+    tmp_path = Path(tempfile.mkdtemp())
+    idmap = tmp_path / "ids.xlsx"
+    wb = openpyxl.Workbook(); ws = wb.active
+    ws.append(["노선명", "ROUTEID"])
+    ws.append(["0017", 100100124]); ws.append(["1115", 100100999])
+    wb.save(idmap)
+    basic = tmp_path / "basic.xlsx"
+    wb = openpyxl.Workbook(); wb.remove(wb.active)
+    cols = ["업체명", "노선번호", "유형", "기점명", "종점명", "인가대수", "배차간격", "거리",
+            "운행시간", "최소배차", "최대배차", "첫차시간", "막차시간"]
+    wb.create_sheet("평일공동배차").append(cols)
+    wb["평일공동배차"].append(["A", "0017", "지선", "x", "y", 9, 13, 14, 70, 9, 17, "05:00", "23:15"])
+    wb["평일공동배차"].append(["B", "0017", "지선", "x", "y", 9, 13, 14, 70, 9, 17, "05:00", "23:15"])  # 공동배차 중복
+    wb["평일공동배차"].append(["C", "1115", "지선", "x", "y", 6, 13, 12, 60, 9, 20, "05:30", "00:00"])  # 자정 막차
+    wb["평일공동배차"].append(["D", "9999", "지선", "x", "y", 6, 13, 12, 60, 9, 20, "05:30", "23:00"])  # ID 없음
+    wb.create_sheet("토요일공동배차").append(cols)
+    wb["토요일공동배차"].append(["A", "0017", "지선", "x", "y", 9, None, 14, 70, 9, 17, "05:00", "23:15"])  # 배차 없음
+    wb.create_sheet("공휴일공동배차").append(cols)
+    wb["공휴일공동배차"].append(["A", "0017", "지선", "x", "y", 9, 20, 14, 70, 9, 17, "06:00", "22:00"])
+    wb.save(basic)
+    svc = load_service_2026(basic, idmap)
+    assert set(svc) == {"100100124", "100100999"}
+    assert svc["100100124"]["DAY"].first_min == 300 and svc["100100124"]["DAY"].last_min == 23 * 60 + 15
+    assert svc["100100124"]["DAY"].headway_min == 13 and svc["100100124"]["DAY"].estimated is False
+    assert "SAT" not in svc["100100124"]                         # 배차 없는 요일은 건너뛴다
+    assert svc["100100124"]["END"].headway_min == 20
+    assert svc["100100999"]["DAY"].first_min == 330 and svc["100100999"]["DAY"].last_min == 24 * 60   # 자정 막차
+
+
+def test_service_2026_real_files():
+    from bus_service import load_service_2026
+    base = HERE / "data" / "raw_bus_service_20261102"
+    basic, idmap = base / "basic_20261102.xlsx", base / "route_id_20261102.xlsx"
+    if not (basic.exists() and idmap.exists()):
+        return
+    svc = load_service_2026(basic, idmap)
+    assert len(svc) >= 700, len(svc)
+    d = svc["100100124"]["DAY"]                                  # 노선명 0017
+    assert (d.first_min, d.last_min, d.headway_min, d.estimated) == (300, 23 * 60 + 15, 13, False)
+
+
 # ---------- 시간표 표기 (자정, 빈 값) ----------
 def test_timetable_time_parsing():
     from load_seoul import parse_hms, unwrap_midnight
