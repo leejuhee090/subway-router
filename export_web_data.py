@@ -14,7 +14,7 @@ import json
 import random
 from pathlib import Path
 
-from app import FILES, build_planner
+from app import FILES, build_planner, run
 from bus_data import expand_trips
 from bus_routes import build_route_defs, load_route_stops
 from bus_service import load_service_from_basic
@@ -95,10 +95,12 @@ def main(argv=None) -> int:
                 continue
             depart = rnd.randrange(5 * 3600, 24 * 3600, 60)
             res = planner.plan([o], [d], depart)
+            text = run(planner, planner.names[o], planner.names[d], depart, src_id=o, dst_id=d)
             cases.append({
                 "origin": o, "dest": d, "depart": depart,
                 "fastest": res.fastest.arrival if res.fastest else None,
                 "robust": res.robust.arrival if res.robust else None,
+                "text": text,
             })
         (OUT / "parity.json").write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
         found = sum(1 for c in cases if c["fastest"] is not None)

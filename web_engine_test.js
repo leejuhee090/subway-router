@@ -19,8 +19,11 @@ for (const c of cases) {
   const res = eng.plan([c.origin], [c.dest], c.depart);
   const f = res.fastest ? res.fastest.arrival : null;
   const r = res.robust ? res.robust.arrival : null;
-  if (f === c.fastest && r === c.robust) ok++;
-  else bad.push({ ...c, js_fastest: f, js_robust: r });
+  // 텍스트(화면에 보이는 결과)까지 같아야 한다
+  const names = data.names;
+  const text = eng.route(names[c.origin], names[c.dest], c.depart, c.origin, c.dest).text;
+  if (f === c.fastest && r === c.robust && text === c.text) ok++;
+  else bad.push({ ...c, js_fastest: f, js_robust: r, text_same: text === c.text });
 }
 console.log(`일치 ${ok}/${cases.length} (${Date.now() - t1} ms)`);
 if (bad.length) {

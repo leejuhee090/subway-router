@@ -288,7 +288,7 @@ def test_route_stops_real_file():
 
 
 def test_planner_with_real_bus_routes_and_service():
-    from bus_routes import build_route_defs  # noqa: F401
+    from bus_routes import build_route_defs  # noqa: F401,E501
     base = HERE / "data"
     csv = base / "raw_20260901" / "subway_timetable_20260901.csv"
     tr = base / "raw_transfer" / "transfer_distance_time.csv"
