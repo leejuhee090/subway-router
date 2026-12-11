@@ -1,5 +1,9 @@
 # 지하철·버스 경로 탐색 — 작업 현황
 
+**폰에서 바로 열기 (서버 없음, 계산은 기기 안에서):** https://leejuhee090.github.io/subway-router/
+
+처음 열 때 데이터(약 5MB)를 받습니다. 이후 경로 계산은 기기 안에서만 합니다.
+
 방식: 출발지·도착지는 **역·정류소 목록에서 고르는 방식**입니다. 장소 이름 검색(지오코딩)은 쓰지 않으며, 공공 데이터만 사용합니다.
 
 ## 구성
@@ -15,11 +19,22 @@
 | `realtime.py` | 서울 버스·지하철 실시간 응답 파싱, 호출 함수(본인 키 필요), 다음 차량 ETA 반영 |
 | `geo.py` | 거리, 도보시간, 근접 정류소 쌍 |
 | `planner.py` | 적재 → 실시간 보정 → 빠른 경로·안전 경로 탐색 → 결과 정리, 첫차·막차 안내 |
+| `docs/index.html`, `docs/engine.js` | GitHub Pages용 정적 페이지. 서버 없이 같은 계산을 브라우저에서 수행 |
+| `docs/data/data.json` | 페이지용 데이터 (`export_web_data.py`로 생성, 공공데이터 파생물) |
+| `export_web_data.py` | 원본 데이터 → `docs/data/data.json`, 검증 기준값 `docs/data/parity.json` |
+| `web_engine_test.js` | 브라우저 엔진이 Python 계산과 같은 결과를 내는지 검증 (Node) |
 | `web.py` | 폰에서 쓰는 웹 화면 (표준 라이브러리만 사용). 출발·도착·시각 입력, 후보 선택, 경로 표시 |
 | `app.py` | 명령줄 실행 도구. 역·정류소 이름으로 출발·도착을 고르고 경로를 출력. `--realtime`은 본인 키 필요 |
 | `check_data.py` | `data/` 파일 존재·열림·행 수·기준일 점검. 90일 넘은 자료에 경고 |
 | `run_case.py` | 첫 테스트 케이스 (석촌고분 → 홍대입구, 평일) |
-| `test_raptor.py`, `test_app.py` | 테스트 40개 (RAPTOR 4 + 앱 36, 합성 데이터와 실제 파일 케이스). 전부 통과 |
+| `test_raptor.py`, `test_app.py` | 테스트 42개 (RAPTOR 4 + 앱 38, 합성 데이터와 실제 파일 케이스). 전부 통과 + 엔진 검증 300/300 (`web_engine_test.js`) |
+
+## 페이지 데이터 다시 만들기 (원본 데이터가 있어야 함)
+```bash
+python3 export_web_data.py --cases 300   # docs/data/data.json, parity.json 생성 (약 2분)
+node web_engine_test.js                  # 엔진 결과가 Python과 300/300 일치하는지 확인
+```
+정적 페이지는 `docs/` 폴더를 그대로 올리면 된다 (GitHub Pages: main 브랜치, /docs 폴더).
 
 ## 실행
 ```bash
@@ -57,6 +72,7 @@ print(format_plan(r.fastest, p.names)); print(format_plan(r.robust, p.names))
 ```
 
 ## 알고리즘 목록
+(도보 환승: 탑승으로 도착한 정류장에서 도보로 닿는 곳을 시각 순서로 넓힌다. 실행 순서에 따라 결과가 달라지지 않도록 고쳤다.)
 1. **최단 도착 경로 (RAPTOR)**: 환승 횟수별로 정류장 도착 최단시각을 갱신. 방향과 급행 여부를 구분하지 않는다.
 2. **환승 여유**: 열차에서 내린 뒤 다른 수단을 탈 때만 둔다. 기본값(초): 지하철→지하철 60, 지하철→버스 180, 버스→지하철 180, 버스→버스 240 (가정값).
 3. **도보 환승**: 지하철끼리는 공식 환승 CSV만 사용한다. 버스 정류소와 지하철역은 300m 이내면 도보로 잇는다 (1.2m/s, 직선거리×1.3 가정). 도보에는 추가 여유를 두지 않는다.

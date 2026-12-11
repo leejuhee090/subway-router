@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import bisect
+import heapq
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -106,7 +107,7 @@ def search(tt: Timetable, origins: list[str], dests: list[str], depart: int, max
 
         # 1) 이번 라운드에서 탐색할 노선: 표시된 정류장을 지나는 노선 중 가장 앞 정차역부터
         queue: dict[int, int] = {}
-        for s in marked:
+        for s in sorted(marked):  # 정렬해서 실행 순서를 고정한다 (set 순서에 따라 결과가 달라지지 않도록)
             for r, j in tt.stop_routes.get(s, []):
                 if r not in queue or j < queue[r]:
                     queue[r] = j
@@ -133,14 +134,20 @@ def search(tt: Timetable, origins: list[str], dests: list[str], depart: int, max
                     ):
                         trip, bj, bstop = nt, j, s
 
-        # 3) 도보 환승 (이번 라운드에서 탑승으로 도착한 정류장에서만 걷는다)
-        for s in list(new_marked):
-            t_s = cur[s][0]
+        # 3) 도보 환승: 이번 라운드에서 탑승으로 도착한 정류장에서 걷는다.
+        #    도보로 닿는 곳도 시각 순서(같으면 정류장 이름 순)로 다시 넓혀서, 실행 순서와 무관하게 최단 도보 시각을 얻는다.
+        heap = [(cur[s][0], s) for s in sorted(new_marked)]
+        heapq.heapify(heap)
+        while heap:
+            t_s, s = heapq.heappop(heap)
+            if t_s != cur[s][0]:
+                continue  # 더 빠른 시각으로 이미 갱신된 항목
             for nb, w in tt.footpaths.get(s, []):
                 if t_s + w < best.get(nb, INF):
                     cur[nb] = (t_s + w, ("walk", s, w))
                     best[nb] = t_s + w
                     new_marked.add(nb)
+                    heapq.heappush(heap, (t_s + w, nb))
 
         rounds.append(cur)
         marked = new_marked
