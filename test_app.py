@@ -480,6 +480,35 @@ def test_web_api_ok_ambiguous_and_bad_input():
     assert not api(**{"from": "석촌고분", "to": "홍대입구", "time": "25xx"})["ok"]
 
 
+# ---------- 동시 요청·실시간 키 없음 ----------
+def test_concurrent_plans_match_serial_result():
+    from concurrent.futures import ThreadPoolExecutor
+    from app import build_planner, parse_depart, resolve
+    p = build_planner()
+    o = resolve(p, "석촌고분", None, "출발")
+    d = resolve(p, "홍대입구", None, "도착")
+    dep = parse_depart("08:00")
+    serial = p.plan(o, d, dep).fastest.arrival
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        results = list(ex.map(lambda _: p.plan(o, d, dep).fastest.arrival, range(32)))
+    assert all(r == serial for r in results), (serial, set(results))
+    assert p.tt.safety == 1.0
+
+
+def test_run_realtime_without_keys_still_routes():
+    import os
+    from app import build_planner, parse_depart, run
+    old = {k: os.environ.pop(k, None) for k in ("SEOUL_BUS_KEY", "SEOUL_OPEN_KEY")}
+    try:
+        text = run(build_planner(), "석촌고분", "홍대입구", parse_depart("08:00"), realtime=True)
+    finally:
+        for k, v in old.items():
+            if v is not None:
+                os.environ[k] = v
+    assert "[fastest] 도착 08:48" in text and "실시간 반영: 0건" in text
+    assert "SEOUL_OPEN_KEY" in text  # 키가 없다는 안내가 나와야 함
+
+
 if __name__ == "__main__":
     ok = 0
     for name, fn in list(globals().items()):

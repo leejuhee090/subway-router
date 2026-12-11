@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import threading
+
 from dataclasses import dataclass, field
 
 from bus_data import build_bus_routes
@@ -54,6 +56,7 @@ class Planner:
         self.max_rides = max_rides
         # 배차간격이 추정치인 버스 노선 이름 (결과 표시용)
         self.estimated_names = {r.name for r in tt.routes if r.mode == "bus" and r.estimated}
+        self._lock = threading.Lock()
 
     @classmethod
     def from_csv(cls, subway_csv, transfer_csv, daytype: str = "DAY", bus_defs=(),
@@ -132,7 +135,14 @@ class Planner:
 
     # ---------- 계획 ----------
     def plan(self, origins: list[str], dests: list[str], depart: int, realtime=()) -> PlanResult:
-        """실시간 정보는 '지금 출발'일 때만 의미가 있다. 탐색 후 원래 운행표로 되돌린다."""
+        """실시간 정보는 '지금 출발'일 때만 의미가 있다. 탐색 후 원래 운행표로 되돌린다.
+
+        탐색 중에 tt.safety와 운행표를 바꾸므로, 웹 서버처럼 여러 스레드가 부를 때를 위해 잠근다.
+        """
+        with self._lock:
+            return self._plan_locked(origins, dests, depart, realtime)
+
+    def _plan_locked(self, origins, dests, depart, realtime):
         saved = self._apply_realtime(realtime, depart)
         found = {}
         try:

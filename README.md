@@ -108,6 +108,29 @@ print(format_plan(r.fastest, p.names)); print(format_plan(r.robust, p.names))
   - 버스 배차간격은 2024년 자료로 추정. 현재 운행과 다를 수 있다.
 - 자료 기준일: 지하철 시간표 2026-09-01 (101일 전, 최신 자료 확인 필요), 노선 기본정보 2024-04 (오래됨). `check_data.py`가 이 경고를 출력한다.
 
+## 데이터 파일 위치 (저장소에 없음, 따로 받아서 넣기)
+`data/`는 저장소에 올리지 않았습니다. 아래 경로에 파일을 넣고 `python3 check_data.py`로 확인하세요.
+
+| 경로 (`data/` 아래) | 내용 | 받는 곳 |
+|---|---|---|
+| `raw_20260901/subway_timetable_20260901.csv` | 지하철 시간표 (cp949) | 공공데이터포털 15098251 |
+| `raw_transfer/transfer_distance_time.csv` | 환승 소요시간 | 공공데이터포털 15044419 |
+| `raw_station_coords/station_coords.csv` | 1~8호선 역 좌표 | 공공데이터포털 15099316 (받은 파일 이름을 이 이름으로 바꾸기) |
+| `raw_9line_coords/서울교통공사_9호선2_3단계_지하철역_위경도_좌표_20260131.csv` | 9호선 2·3단계 역 좌표 | [서울 열린데이터광장 OA-22447](https://data.seoul.go.kr/dataList/OA-22447/F/1/datasetView.do) (파일 2번) |
+| `raw_bus_stops/bus_stops_20261102.xlsx` | 버스 정류소 위치 | 서울 열린데이터광장 OA-15067 |
+| `raw_bus_routes/route_stops_20261102.xlsx` | 노선별 정류소 | 서울 열린데이터광장 OA-1095 |
+| `raw_bus_route_info/route_basic_2024-04.xlsx` | 노선 기본정보 (2024-01-01 스냅샷) | 서울 열린데이터광장 OA-15262 (seq 25) |
+
+9호선 2·3단계 파일은 명령으로도 받을 수 있습니다 (확인된 방법):
+```bash
+mkdir -p data/raw_9line_coords
+curl -s -X POST -H "Referer: https://data.seoul.go.kr/" \
+  --data-urlencode "infId=OA-22447" --data-urlencode "seqNo=2" \
+  --data-urlencode "seq=2" --data-urlencode "infSeq=2" \
+  "https://datafile.seoul.go.kr/bigfile/iot/inf/nio_download.do?&useCache=false" \
+  -o "data/raw_9line_coords/서울교통공사_9호선2_3단계_지하철역_위경도_좌표_20260131.csv"
+```
+
 ## 데이터 받기 메모
 - data.go.kr 파일: `/data/<id>/fileData.do` → `/tcs/dss/selectFileDataDownload.do`(POST) → `/cmm/cmm/check-limit.json` → `/cmm/cmm/fileDownload.do`. 캡차가 요구되면 받지 않는다.
 - 서울 열린데이터 파일: 페이지의 `downloadFile(seq)` → `datafile.seoul.go.kr/bigfile/iot/inf/nio_download.do` (POST: infId, infSeq, seq). infSeq는 페이지 폼(frmFile)의 값을 쓴다. 값이 틀리면 "잘못된 접근" 응답이 온다.

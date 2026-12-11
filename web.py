@@ -147,6 +147,10 @@ class Handler(BaseHTTPRequestHandler):
             side = "from" if str(e).startswith("출발") else "to"
             return {"ok": False, "error": str(e).split("\n")[0], "side": side,
                     "candidates": [{"id": sid, "name": disp} for sid, disp in e.candidates]}
+        except Exception:  # 예상 밖의 오류: 기록은 남기고 화면에는 짧게 알린다
+            import traceback
+            traceback.print_exc()
+            return {"ok": False, "error": "계산 중 오류가 났습니다. 입력을 확인하고 다시 시도하세요."}
         return {"ok": True, "text": text}
 
 
