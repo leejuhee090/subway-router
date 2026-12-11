@@ -58,17 +58,25 @@ def parse_depart(text: str, now: datetime | None = None) -> int:
     return int(h) * 3600 + int(m) * 60
 
 
+class PlaceError(Exception):
+    """출발·도착 이름을 하나로 정하지 못했을 때. candidates: [(정류소 ID, 표시 이름)]."""
+
+    def __init__(self, message: str, candidates: list[tuple[str, str]] | None = None):
+        super().__init__(message)
+        self.candidates = candidates or []
+
+
 def resolve(planner: Planner, query: str, given_id: str | None, label: str) -> list[str]:
-    flag = "--from-id" if label == "출발" else "--to-id"
     """이름 → 정류소 ID 목록. 같은 이름의 지하철역(여러 호선)은 모두 출발·도착으로 쓴다.
-    그 밖의 여러 후보는 목록만 보여주고 ID 지정을 요구한다."""
+    그 밖의 여러 후보는 PlaceError로 목록을 돌려주고, 호출자가 ID를 고르게 한다."""
+    flag = "--from-id" if label == "출발" else "--to-id"
     if given_id:
         if given_id not in planner.names:
-            raise SystemExit(f"{label}: 정류소 ID '{given_id}'를 찾을 수 없습니다.")
+            raise PlaceError(f"{label}: 정류소 ID '{given_id}'를 찾을 수 없습니다.")
         return [given_id]
     cands = planner.find_station(query) + find_bus_stops(query, planner.names)
     if not cands:
-        raise SystemExit(f"{label}: '{query}'에 해당하는 역·정류소가 없습니다.")
+        raise PlaceError(f"{label}: '{query}'에 해당하는 역·정류소가 없습니다.")
     if len(cands) == 1:
         return [cands[0][0]]
     # 이름이 정확히 같은 지하철역이 있으면 그 역들(여러 호선 환승역 포함)을 쓴다.
@@ -79,7 +87,7 @@ def resolve(planner: Planner, query: str, given_id: str | None, label: str) -> l
     if exact_subway:
         return [sid for sid, _ in exact_subway]
     lines = "\n".join(f"  {sid}  {disp}" for sid, disp in cands)
-    raise SystemExit(f"{label}: '{query}' 후보가 여러 개입니다. {flag} 로 하나를 고르세요.\n{lines}")
+    raise PlaceError(f"{label}: '{query}' 후보가 여러 개입니다. {flag} 로 하나를 고르세요.\n{lines}", cands)
 
 
 def _plain_name(disp: str) -> str:
@@ -139,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         print(run(planner, args.src, args.dst, depart, src_id=args.from_id, dst_id=args.to_id,
                   realtime=args.realtime))
-    except SystemExit as e:
+    except PlaceError as e:
         print(e, file=sys.stderr)
         return 2
     return 0

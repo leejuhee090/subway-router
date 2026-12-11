@@ -10,6 +10,7 @@ from bus_data import (BusRouteDef, BusService, build_bus_routes, expand_trips,  
                       load_route_defs, parse_tago_route_info, service_from_tago)
 from geo import haversine_m, nearby_pairs, walk_seconds  # noqa: E402
 from planner import DEFAULT_BUFFERS, Planner, RealtimeEta, format_plan  # noqa: E402
+from app import PlaceError  # noqa: E402
 from raptor import Route, Timetable, Trip, search  # noqa: E402
 from realtime import (eta_from_message, fetch_seoul_bus_arrival, override_next_departure,  # noqa: E402
                       parse_seoul_bus_arrival, parse_subway_realtime)
@@ -417,7 +418,7 @@ def test_resolve_multi_line_station_and_ambiguous_bus():
     try:
         resolve(p, "강남", None, "출발")
         raise AssertionError("버스 후보가 여럿이면 종료해야 함")
-    except SystemExit as e:
+    except PlaceError as e:
         assert "후보가 여러 개" in str(e)
 
 
@@ -460,6 +461,23 @@ def test_line9_coords_unmatched_names_reported():
     finally:
         os.unlink(path)
     assert coords == {} and missing == ["9호선 없는역"]
+
+
+# ---------- 웹 API (web.py) ----------
+def test_web_api_ok_ambiguous_and_bad_input():
+    import types
+    from app import build_planner
+    from web import Handler
+    stub = types.SimpleNamespace(planner=build_planner())
+    api = lambda **q: Handler.route_api(stub, {k: [v] for k, v in q.items()})
+    ok = api(**{"from": "석촌고분", "to": "홍대입구", "time": "08:00"})
+    assert ok["ok"] and "[fastest] 도착 08:48" in ok["text"]
+    amb = api(**{"from": "홍대", "to": "석촌고분", "time": "08:00"})
+    assert not amb["ok"] and amb["side"] == "from" and len(amb["candidates"]) > 1
+    picked = api(**{"from": "홍대", "to": "석촌고분", "time": "08:00", "from_id": "2:0239"})
+    assert picked["ok"]
+    assert not api(**{"from": "", "to": "홍대입구", "time": "08:00"})["ok"]
+    assert not api(**{"from": "석촌고분", "to": "홍대입구", "time": "25xx"})["ok"]
 
 
 if __name__ == "__main__":
