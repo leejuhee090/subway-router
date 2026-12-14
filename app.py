@@ -28,7 +28,9 @@ FILES = {
     "station_csv": DATA / "raw_station_coords" / "station_coords.csv",
     "bus_stops": DATA / "raw_bus_stops" / "bus_stops_20261102.xlsx",
     "bus_routes": DATA / "raw_bus_routes" / "route_stops_20261102.xlsx",
-    "bus_basic": DATA / "raw_bus_route_info" / "route_basic_2024-04.xlsx",
+    "bus_service": DATA / "raw_bus_service_20261102" / "basic_20261102.xlsx",
+    "bus_route_id": DATA / "raw_bus_service_20261102" / "route_id_20261102.xlsx",
+    "bus_basic": DATA / "raw_bus_route_info" / "route_basic_2024-04.xlsx",   # 2026 파일이 없을 때만 쓴다
     "line9_coords": DATA / "raw_9line_coords" / "서울교통공사_9호선2_3단계_지하철역_위경도_좌표_20260131.csv",
 }
 KST = timezone(timedelta(hours=9))
@@ -45,6 +47,8 @@ def build_planner(files: dict[str, Path] = FILES, daytype: str = "DAY") -> Plann
         bus_stops_xlsx=have("bus_stops"),
         bus_route_xlsx=have("bus_routes"),
         bus_basic_xlsx=have("bus_basic"),
+        bus_service_xlsx=have("bus_service"),
+        bus_route_id_xlsx=have("bus_route_id"),
         station_name_coords_csvs=[files["line9_coords"]] if files["line9_coords"].exists() else [],
     )
 

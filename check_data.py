@@ -20,6 +20,8 @@ MIN_ROWS = {  # 파일이 대략 이 정도 행 수는 있어야 정상이라고
     "station_csv": 250,
     "bus_stops": 10_000,
     "bus_routes": 40_000,
+    "bus_service": 500,
+    "bus_route_id": 500,
     "bus_basic": 500,
     "line9_coords": 10,
 }

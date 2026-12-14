@@ -17,7 +17,7 @@ from pathlib import Path
 from app import FILES, build_planner, run
 from bus_data import expand_trips
 from bus_routes import build_route_defs, load_route_stops
-from bus_service import load_service_from_basic
+from bus_service import load_service_2026
 from planner import DEFAULT_BUFFERS
 
 OUT = Path(__file__).resolve().parent / "docs" / "data"
@@ -25,7 +25,7 @@ DAYTYPE = "DAY"
 
 
 def export_bus(planner_names: dict[str, str]):
-    service = load_service_from_basic(FILES["bus_basic"])
+    service = load_service_2026(FILES["bus_service"], FILES["bus_route_id"])
     defs = build_route_defs(load_route_stops(FILES["bus_routes"]), service)
     out = []
     for d in defs:

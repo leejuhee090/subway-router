@@ -67,3 +67,77 @@ def load_service_from_basic(xlsx_path: Path, speed_kmh: float = ASSUMED_SPEED_KM
         out[rid] = {"DAY": BusService(first, last, headway, estimated=True)}
     wb.close()
     return out
+
+
+# ── 2026 노선 기본정보 (서울 열린데이터 OA-15066, 기준 2026-11-24 수정) ────────
+# 파일: 서울시버스노선기본정보(20261102).xlsx — 시트별 요일 구분, 배차간격·첫차·막차가 실제 값이다.
+# 노선번호(예: '0017', '1115')는 노선명이며, 노선ID 파일(OA-15262 '서울시버스노선ID정보')로 ROUTEID에 연결한다.
+SHEET_DAYTYPE = {"평일공동배차": "DAY", "토요일공동배차": "SAT", "공휴일공동배차": "END"}
+
+
+def _hhmm_text(v) -> int | None:
+    """'05:30' → 330분. 빈 값·형식 오류면 None. '00:00'은 자정(0분)이다."""
+    if v is None:
+        return None
+    s = str(v).strip()
+    if len(s) < 4 or ":" not in s:
+        return None
+    try:
+        h, m = s.split(":")
+        h, m = int(h), int(m)
+    except ValueError:
+        return None
+    if not (0 <= h <= 47 and 0 <= m <= 59):
+        return None
+    return h * 60 + m
+
+
+def load_service_2026(basic_xlsx: Path, route_id_xlsx: Path) -> dict[str, dict[str, BusService]]:
+    """ROUTE_ID → {'DAY'|'SAT'|'END': BusService}. 배차간격은 공식 값(estimated=False).
+
+    - 같은 노선번호가 여러 업체 행으로 나온다(공동배차). 시간·배차가 같아서 첫 행을 쓴다.
+      같은 번호인데 값이 다르면 먼저 나온 행을 쓴다(현재 데이터에는 그런 경우가 없다).
+    - 배차간격·첫차·막차 중 하나라도 비어 있으면 그 요일은 건너뛴다.
+    - 막차가 첫차보다 이르면 자정을 넘긴 것으로 본다('00:00' 막차 → 24:00).
+    """
+    import openpyxl
+
+    id_wb = openpyxl.load_workbook(Path(route_id_xlsx), data_only=True, read_only=True)
+    name_to_id: dict[str, str] = {}
+    for i, row in enumerate(id_wb.worksheets[0].iter_rows(values_only=True)):
+        if i == 0 or row[0] is None or row[1] is None:
+            continue
+        name_to_id.setdefault(str(row[0]).strip(), str(int(row[1])))
+    id_wb.close()
+
+    wb = openpyxl.load_workbook(Path(basic_xlsx), data_only=True, read_only=True)
+    out: dict[str, dict[str, BusService]] = {}
+    seen: set[tuple[str, str]] = set()
+    for sheet, daytype in SHEET_DAYTYPE.items():
+        rows = wb[sheet].iter_rows(values_only=True)
+        header = [str(h).strip() if h is not None else "" for h in next(rows)]
+        c = {k: header.index(k) for k in ("노선번호", "배차간격", "첫차시간", "막차시간")}
+        for row in rows:
+            num = row[c["노선번호"]]
+            if num is None:
+                continue
+            num = str(num).strip()
+            rid = name_to_id.get(num)
+            if rid is None:
+                continue                            # 노선ID 목록에 없는 노선은 쓰지 않는다
+            first = _hhmm_text(row[c["첫차시간"]])
+            last = _hhmm_text(row[c["막차시간"]])
+            try:
+                headway = int(round(float(row[c["배차간격"]])))
+            except (TypeError, ValueError):
+                headway = 0
+            if first is None or last is None or headway <= 0:
+                continue
+            if last < first:                        # 막차가 자정을 넘김
+                last += 24 * 60
+            if (rid, daytype) in seen:          # 공동배차 중복 행: 먼저 나온 행만 쓴다
+                continue
+            seen.add((rid, daytype))
+            out.setdefault(rid, {})[daytype] = BusService(first, last, headway, estimated=False)
+    wb.close()
+    return out
