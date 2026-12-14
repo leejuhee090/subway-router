@@ -9,7 +9,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bus_data import (BusRouteDef, BusService, build_bus_routes, expand_trips,  # noqa: E402
                       load_route_defs, parse_tago_route_info, service_from_tago)
 from geo import haversine_m, nearby_pairs, walk_seconds  # noqa: E402
-from planner import DEFAULT_BUFFERS, Planner, RealtimeEta, format_plan  # noqa: E402
+from planner import DEFAULT_BUFFERS, Planner, format_plan  # noqa: E402
+from realtime import RealtimeEta  # noqa: E402
 from app import PlaceError  # noqa: E402
 from raptor import Route, Timetable, Trip, search  # noqa: E402
 from realtime import (eta_from_message, fetch_seoul_bus_arrival, override_next_departure,  # noqa: E402
@@ -288,7 +289,6 @@ def test_route_stops_real_file():
 
 
 def test_planner_with_real_bus_routes_and_service():
-    from bus_routes import build_route_defs  # noqa: F401,E501
     base = HERE / "data"
     csv = base / "raw_20260901" / "subway_timetable_20260901.csv"
     tr = base / "raw_transfer" / "transfer_distance_time.csv"
