@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from bus_data import build_bus_routes
 from geo import nearby_pairs
 from raptor import Timetable, search
-from realtime import RealtimeEta, override_next_departure  # noqa: F401  (RealtimeEta는 호출 측 편의를 위해 re-export)
+from realtime import override_next_departure
 
 # 환승 여유(초). 같은 수단 안 환승은 60초, 수단이 바뀌면 더 넉넉히 잡는다. 값은 가정이며 조정 가능.
 DEFAULT_BUFFERS = {
