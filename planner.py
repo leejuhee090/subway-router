@@ -66,7 +66,7 @@ class Planner:
                  extra_footpaths=(), mode_buffers: dict | None = None, max_rides: int = 4,
                  bus_stops_xlsx=None, bus_route_xlsx=None, bus_service_by_route=None,
                  bus_basic_xlsx=None, bus_service_xlsx=None, bus_route_id_xlsx=None,
-                 station_name_coords_csvs=()):
+                 station_name_coords_csvs=(), extra_stations_csv=None):
         from load_seoul import load as load_subway
         from stations import load_station_coords, load_station_coords_by_name
         from bus_stops import load_bus_stops
@@ -87,6 +87,14 @@ class Planner:
         tt, codes = load_subway(subway_csv, transfer_csv, daytype=daytype, transfer_buffer=60)
         tt.mode_buffers = {**DEFAULT_BUFFERS, **(mode_buffers or {})}
         names = {sid: f"{line}호선 {name}" for (line, name), sids in codes.items() for sid in sids}
+        # 시간표가 없는 노선의 역: 이름과 좌표만 있다. 열차 경로는 없고, 버스·도보로만 이어진다.
+        extra_coords = {}
+        if extra_stations_csv:
+            from stations import load_extra_stations
+            for line, name, lat, lon in load_extra_stations(extra_stations_csv):
+                sid = f"X:{line}:{name}"
+                names.setdefault(sid, f"{line} {name}")
+                extra_coords[sid] = (lat, lon)
         if bus_stops_xlsx:
             bus_coords, bus_names = load_bus_stops(bus_stops_xlsx)
             names.update(bus_names)
@@ -106,6 +114,7 @@ class Planner:
         for path in station_name_coords_csvs:  # 호선·역명으로 맞추는 좌표 (예: 9호선 2·3단계)
             found, _missing = load_station_coords_by_name(path, names)
             coords.update(found)
+        coords.update(extra_coords)
         coords.update(stop_coords or {})
         for a, b, secs in nearby_pairs(coords, NEAR_M):
             if a.startswith("B:") or b.startswith("B:"):

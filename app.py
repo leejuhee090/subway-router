@@ -31,6 +31,7 @@ FILES = {
     "bus_service": DATA / "raw_bus_service_20261102" / "basic_20261102.xlsx",
     "bus_route_id": DATA / "raw_bus_service_20261102" / "route_id_20261102.xlsx",
     "bus_basic": DATA / "raw_bus_route_info" / "route_basic_2024-04.xlsx",   # 2026 파일이 없을 때만 쓴다
+    "extra_stations": DATA / "raw_extra_stations" / "extra_stations.csv",
     "line9_coords": DATA / "raw_9line_coords" / "서울교통공사_9호선2_3단계_지하철역_위경도_좌표_20260131.csv",
 }
 KST = timezone(timedelta(hours=9))
@@ -49,6 +50,7 @@ def build_planner(files: dict[str, Path] = FILES, daytype: str = "DAY") -> Plann
         bus_basic_xlsx=have("bus_basic"),
         bus_service_xlsx=have("bus_service"),
         bus_route_id_xlsx=have("bus_route_id"),
+        extra_stations_csv=have("extra_stations"),
         station_name_coords_csvs=[files["line9_coords"]] if files["line9_coords"].exists() else [],
     )
 
@@ -123,7 +125,9 @@ def run(planner: Planner, src: str, dst: str, depart: int, *, src_id=None, dst_i
                                       or result.robust.arrival != result.fastest.arrival):
         out.append("[robust] 환승 여유를 늘린 경로:")
         out.append(format_plan(result.robust, planner.names, estimated))
-    if result.message:
+    if result.fastest is None and any(s.startswith("X:") for s in origins + dests):
+        out.append("※ 열차 시간표가 없는 역이 포함되어 열차 경로를 계산할 수 없습니다.")
+    elif result.message:
         out.append(f"※ {result.message}")
     used_estimated = any(seg[0] == "ride" and seg[1] in estimated
                          for p in (result.fastest, result.robust) if p is not None

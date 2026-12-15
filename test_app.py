@@ -385,6 +385,19 @@ def test_service_2026_real_files():
     assert (d.first_min, d.last_min, d.headway_min, d.estimated) == (300, 23 * 60 + 15, 13, False)
 
 
+# ---------- 시간표 없는 노선의 역 (검색만 되고 열차 경로는 없음) ----------
+def test_extra_stations_searchable_not_routable():
+    from app import FILES, build_planner, run
+    if not (FILES["subway_csv"].exists() and FILES["extra_stations"].exists()):
+        return
+    p = build_planner()
+    hits = p.find_station("서현")
+    assert hits == [("X:수인분당선:서현", "수인분당선 서현")], hits
+    assert any(n == "경의중앙선 신촌" for _, n in p.find_station("신촌"))
+    text = run(p, "서현", "홍대입구", 8 * 3600, src_id="X:수인분당선:서현", dst_id="2:0239")
+    assert "열차 시간표가 없는 역" in text and "도착 08:" not in text, text
+
+
 # ---------- 시간표 표기 (자정, 빈 값) ----------
 def test_timetable_time_parsing():
     from load_seoul import parse_hms, unwrap_midnight
