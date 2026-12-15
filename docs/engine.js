@@ -307,7 +307,9 @@
     return {
       fastest: fastest,
       robust: make('robust'),
-      message: fastest ? '' : this._diagnose(origins, depart)
+      message: fastest ? '' : (origins.concat(dests).some(function (s) { return s.indexOf('X:') === 0; })
+        ? '열차 시간표가 없는 역이 포함되어 열차 경로를 계산할 수 없습니다.'
+        : this._diagnose(origins, depart))
     };
   };
 
