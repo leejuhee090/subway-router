@@ -106,10 +106,6 @@ def run(planner: Planner, src: str, dst: str, depart: int, *, src_id=None, dst_i
         realtime: bool = False, fetch_bus=None, fetch_subway=None) -> str:
     origins = resolve(planner, src, src_id, "출발")
     dests = resolve(planner, dst, dst_id, "도착")
-    out = [f"출발 {src} ({', '.join(planner.names.get(s, s) for s in origins)})"
-           f" → 도착 {dst} ({', '.join(planner.names.get(s, s) for s in dests)})",
-           f"출발 시각 {fmt(depart)}"]
-
     etas, notes = [], []
     if realtime:
         bus_routes = sorted({r.key for r in planner.tt.routes
@@ -119,24 +115,32 @@ def run(planner: Planner, src: str, dst: str, depart: int, *, src_id=None, dst_i
         etas, notes = live_etas(planner, origins, bus_routes, subway_names, fetch_bus, fetch_subway)
 
     result = planner.plan(origins, dests, depart, realtime=etas)
+    text = describe(planner, src, dst, origins, dests, depart, result)
+    if realtime:
+        text += "".join(f"\n{line}" for line in [f"실시간 반영: {len(etas)}건", *(f"※ {n}" for n in notes)])
+    return text
+
+
+def describe(planner: Planner, src: str, dst: str, origins, dests, depart: int, result) -> str:
+    """계산 결과를 화면용 텍스트로 바꾼다 (docs/engine.js의 describe와 같은 글자)."""
+    out = [f"출발 {src} ({', '.join(planner.names.get(s, s) for s in origins)})"
+           f" → 도착 {dst} ({', '.join(planner.names.get(s, s) for s in dests)})",
+           f"출발 시각 {fmt(depart)}"]
     estimated = planner.estimated_names
-    out.append(format_plan(result.fastest, planner.names, estimated))
-    if result.robust is not None and (result.fastest is None
-                                      or result.robust.arrival != result.fastest.arrival):
-        out.append("[robust] 환승 여유를 늘린 경로:")
-        out.append(format_plan(result.robust, planner.names, estimated))
+    if result.options:
+        for p in result.options:
+            out.append("")
+            out.append(format_plan(p, planner.names, estimated))
+    else:
+        out.append("경로 없음")
     if result.fastest is None and any(s.startswith("X:") for s in origins + dests):
         out.append("※ 열차 시간표가 없는 역이 포함되어 열차 경로를 계산할 수 없습니다.")
     elif result.message:
         out.append(f"※ {result.message}")
     used_estimated = any(seg[0] == "ride" and seg[1] in estimated
-                         for p in (result.fastest, result.robust) if p is not None
-                         for seg in p.segments)
+                         for p in result.options for seg in p.segments)
     if used_estimated:
         out.append("※ 표시된 '(배차 추정)' 버스 구간은 2024년 노선 자료 기반 추정치입니다. 실제 시간표와 다를 수 있습니다.")
-    if realtime:
-        out.append(f"실시간 반영: {len(etas)}건")
-        out.extend(f"※ {n}" for n in notes)
     return "\n".join(out)
 
 

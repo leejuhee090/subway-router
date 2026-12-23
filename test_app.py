@@ -452,7 +452,8 @@ def test_live_etas_uses_fake_fetch_and_reports_failures():
 def test_format_plan_marks_estimated_bus():
     from planner import Plan
     names = {"B:24001": "강남역", "B:24010": "역삼역"}
-    plan = Plan("fastest", 30000, [("ride", "100100118", "B:24001", "B:24010", 28800, 30000)])
+    plan = Plan("fastest", 30000, [("ride", "100100118", "B:24001", "B:24010", 28800, 30000)],
+                [("bus", "B:24010", "B:24010", 1)])
     tagged = format_plan(plan, names, estimated={"100100118"})
     plain = format_plan(plan, names, estimated=())
     assert "(배차 추정)" in tagged and "(배차 추정)" not in plain
@@ -492,7 +493,7 @@ def test_run_end_to_end_real_data():
     p = build_planner()
     text = run(p, "석촌고분", "홍대입구", parse_depart("08:00"))
     assert "출발 석촌고분" in text.split("\n")[0]
-    assert "[fastest]" in text or "경로 없음" in text
+    assert "[가장 빠름" in text or "경로 없음" in text
 
 
 # ---------- 9호선 2·3단계 좌표 (호선·역명 매칭) ----------
@@ -530,7 +531,7 @@ def test_web_api_ok_ambiguous_and_bad_input():
     stub = types.SimpleNamespace(planner=build_planner())
     api = lambda **q: Handler.route_api(stub, {k: [v] for k, v in q.items()})
     ok = api(**{"from": "석촌고분", "to": "홍대입구", "time": "08:00"})
-    assert ok["ok"] and "[fastest] 도착 08:48" in ok["text"]
+    assert ok["ok"] and "08:48 도착" in ok["text"]
     amb = api(**{"from": "홍대", "to": "석촌고분", "time": "08:00"})
     assert not amb["ok"] and amb["side"] == "from" and len(amb["candidates"]) > 1
     picked = api(**{"from": "홍대", "to": "석촌고분", "time": "08:00", "from_id": "2:0239"})
@@ -564,8 +565,51 @@ def test_run_realtime_without_keys_still_routes():
         for k, v in old.items():
             if v is not None:
                 os.environ[k] = v
-    assert "[fastest] 도착 08:48" in text and "실시간 반영: 0건" in text
+    assert "08:48 도착" in text and "실시간 반영: 0건" in text
     assert "SEOUL_OPEN_KEY" in text  # 키가 없다는 안내가 나와야 함
+
+
+# ---------- 화면에 보여줄 경로 고르기 ----------
+def test_options_show_direct_route_next_to_faster_transfer():
+    tt = Timetable(transfer_buffer=60)
+    tt.add_route(Route("2호선 OUT 완행", ["2:A", "2:B", "2:C", "2:D"], make_trips(480, 480, 60, [0, 2, 20, 40])))
+    tt.add_route(Route("9호선 DOWN 급행", ["2:B", "2:D"], make_trips(485, 485, 60, [0, 10])))
+    names = {f"2:{x}": f"2호선 {x}역" for x in "ABCD"}
+    res = Planner(tt, names).plan(["2:A"], ["2:D"], hm(8))
+    assert [(p.label, p.arrival, p.rides) for p in res.options] == [
+        ("가장 빠름", hm(8, 15), 2), ("환승 최소", hm(8, 40), 1)], res.options
+    assert res.options[0].arrival == res.fastest.arrival
+    text = format_plan(res.options[1], names)
+    assert text == ("[환승 최소] 08:40 도착 · 40분 · 환승 없음\n"
+                    "  2호선 B역 방면 (D역행): A역 08:00 → D역 08:40 (3정거장)"), text
+
+
+def test_options_hide_much_slower_direct_route():
+    tt = Timetable(transfer_buffer=60)
+    tt.add_route(Route("2호선 OUT 완행", ["2:A", "2:B", "2:D"], make_trips(480, 480, 60, [0, 2, 90])))
+    tt.add_route(Route("9호선 DOWN 급행", ["2:B", "2:D"], make_trips(485, 485, 60, [0, 10])))
+    res = Planner(tt).plan(["2:A"], ["2:D"], hm(8))
+    assert [p.label for p in res.options] == ["가장 빠름"]
+
+
+def test_options_add_relaxed_transfer_when_different():
+    tt = Timetable(transfer_buffer=60)
+    tt.add_route(Route("R1", ["9:P", "9:X"], make_trips(480, 480, 60, [0, 6])))
+    tt.add_route(Route("R2", ["9:X", "9:Q"], make_trips(487, 493, 6, [0, 5])))
+    res = Planner(tt).plan(["9:P"], ["9:Q"], hm(8))
+    assert [(p.label, p.arrival) for p in res.options] == [
+        ("가장 빠름 · 환승 최소", hm(8, 12)), ("환승 여유", hm(8, 18))]
+
+
+def test_seolleung_to_hongdae_real_data():
+    from app import FILES, build_planner, run
+    if not FILES["subway_csv"].exists():
+        return
+    p = build_planner()
+    text = run(p, "선릉", "홍대입구", hm(16, 51))
+    assert "17:37 도착" in text and "역삼 방면 (성수행)" in text and "OUT" not in text, text
+    text = run(p, "선릉", "홍대입구", hm(9))
+    assert "[가장 빠름] 09:38 도착" in text and "[환승 최소] 09:42 도착" in text, text
 
 
 if __name__ == "__main__":

@@ -53,7 +53,7 @@ PAGE = """<!DOCTYPE html>
 <div id="cands"></div>
 <div id="error"></div>
 <div id="result"></div>
-<p class="hint">평일 시간표 기준. 버스 배차는 2024년 자료로 추정한 값입니다.</p>
+<p class="hint">평일 시간표 기준. 버스는 2026년 11월 배차간격으로 계산합니다.</p>
 <script>
 (function () {
   var f = document.getElementById('f');

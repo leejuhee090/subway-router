@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import threading
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from bus_data import build_bus_routes
 from geo import nearby_pairs
-from raptor import Timetable, search
+from raptor import Timetable, search_options
 from realtime import override_next_departure
 
 # 환승 여유(초). 같은 수단 안 환승은 60초, 수단이 바뀌면 더 넉넉히 잡는다. 값은 가정이며 조정 가능.
@@ -26,6 +26,7 @@ DEFAULT_BUFFERS = {
 }
 # 빠른 경로는 기본 여유, 안전 경로는 여유를 1.5배로 늘려 탐색한다.
 SAFETY_LEVELS = (("fastest", 1.0), ("robust", 1.5))
+MAX_SLOWER = 30 * 60  # 덜 갈아타는 경로라도 가장 빠른 경로보다 이만큼 넘게 늦으면 보여주지 않는다 (가정)
 NEAR_M = 300  # 이 거리 이내 정류소끼리는 도보 환승으로 연결 (가정)
 
 
@@ -40,6 +41,12 @@ class Plan:
     label: str
     arrival: int
     segments: list
+    details: list = field(default_factory=list)   # 구간별 상세 (raptor.search_options 참고)
+    depart: int | None = None                      # 요청한 출발 시각 (소요 시간 계산용)
+
+    @property
+    def rides(self) -> int:
+        return sum(1 for s in self.segments if s[0] == "ride")
 
 
 @dataclass
@@ -47,6 +54,7 @@ class PlanResult:
     fastest: Plan | None
     robust: Plan | None
     message: str = ""
+    options: list[Plan] = field(default_factory=list)   # 화면에 보여줄 경로들 (빠른 순, 이름표 포함)
 
 
 class Planner:
@@ -163,18 +171,18 @@ class Planner:
         try:
             for label, safety in SAFETY_LEVELS:
                 self.tt.safety = safety
-                found[label] = search(self.tt, list(origins), list(dests), depart, self.max_rides)
+                found[label] = search_options(self.tt, list(origins), list(dests), depart, self.max_rides)
         finally:
             self.tt.safety = 1.0
             self._restore(saved)
 
         def make(label):
             r = found[label]
-            return Plan(label, r[0], r[1]) if r else None
+            return Plan(label, *r[0], depart) if r else None
 
         fastest = make("fastest")
         message = "" if fastest else self._diagnose(origins, depart)
-        return PlanResult(fastest, make("robust"), message)
+        return PlanResult(fastest, make("robust"), message, choose_options(found, depart))
 
     def _diagnose(self, origins: list[str], depart: int) -> str:
         first = last = None
@@ -192,17 +200,56 @@ class Planner:
         return "운행 시간 안인데 경로를 찾지 못했습니다. 데이터 범위를 확인하세요."
 
 
+def choose_options(found: dict, depart: int) -> list[Plan]:
+    """화면에 보여줄 경로를 고르고 이름표를 붙인다. 빠른 경로가 항상 맨 위다."""
+    options = [Plan("", *o, depart) for o in found["fastest"]]
+    if not options:
+        return []
+    fewest = len(options) - 1                    # 마지막 것이 가장 적게 탄다
+    out = []
+    for i, p in enumerate(options):
+        if i and p.arrival - options[0].arrival > MAX_SLOWER:
+            continue
+        tags = (["가장 빠름"] if i == 0 else []) + (["환승 최소"] if i == fewest else [])
+        p.label = " · ".join(tags) or "환승 적음"
+        out.append(p)
+    for o in found["robust"][:1]:
+        p = Plan("환승 여유", *o, depart)
+        if all(p.segments != q.segments for q in out):
+            out.append(p)
+    return out
+
+
+def ride_title(name: str, detail, names: dict[str, str], estimated=()) -> str:
+    """탑승 구간 제목. 지하철은 원본의 UP/DOWN/IN/OUT 대신 다음 역과 종착역으로 방향을 알려준다."""
+    mode, nxt, last, _count = detail
+    if mode == "bus":
+        return f"버스 {name}" + (" (배차 추정)" if name in estimated else "")
+    parts = name.split(" ")
+    express = " 급행" if parts[-1] == "급행" else ""
+    return f"{parts[0]}{express} {short_name(names.get(nxt, nxt))} 방면 ({short_name(names.get(last, last))}행)"
+
+
+def short_name(name: str) -> str:
+    """'2호선 선릉' → '선릉'. 버스 정류소 이름은 그대로 둔다."""
+    head, _, tail = name.partition("호선 ")
+    return tail if tail and head.isdigit() else name
+
+
 def format_plan(plan: Plan | None, names: dict[str, str], estimated=()) -> str:
     """estimated: 배차를 추정한 버스 노선 이름 모음. 해당 구간에 '(배차 추정)'을 붙인다."""
     if plan is None:
         return "경로 없음"
-    lines = [f"[{plan.label}] 도착 {fmt(plan.arrival)}"]
-    for seg in plan.segments:
+    transfers = f"환승 {plan.rides - 1}회" if plan.rides > 1 else "환승 없음"
+    took = "" if plan.depart is None else f" · {plan.arrival // 60 - plan.depart // 60}분"
+    lines = [f"[{plan.label}] {fmt(plan.arrival)} 도착{took} · {transfers}"]
+    for seg, detail in zip(plan.segments, plan.details):
         if seg[0] == "ride":
             _, name, frm, to, dep, arr = seg
-            tag = " (배차 추정)" if name in estimated else ""
-            lines.append(f"  승차 {name}{tag}: {names.get(frm, frm)} {fmt(dep)} → {names.get(to, to)} {fmt(arr)}")
+            lines.append(f"  {ride_title(name, detail, names, estimated)}: "
+                         f"{short_name(names.get(frm, frm))} {fmt(dep)} → {short_name(names.get(to, to))} {fmt(arr)}"
+                         f" ({detail[3]}정거장)")
         else:
             _, frm, to, w = seg
-            lines.append(f"  도보 {names.get(frm, frm)} → {names.get(to, to)} {w}초")
+            lines.append(f"  도보 {-(-w // 60)}분: {names.get(frm, frm)} → {names.get(to, to)}")
     return "\n".join(lines)
