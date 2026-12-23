@@ -29,7 +29,7 @@ BASE = "https://apis.data.go.kr/1613000/"
 SERVICES = [("SubwayInfo/GetKwrdFndSubwaySttnList", "SubwayInfo/GetSubwaySttnAcctoSchdulList"),
             ("SubwayInfoService/getKwrdFndSubwaySttnList", "SubwayInfoService/getSubwaySttnAcctoSchdulList")]
 # 이미 있는 1~9호선을 뺀 수도권 노선
-WANTED = r"분당|수인|공항|우이|신림|서해|경의|중앙|경춘|경강|GTX|수도권광역급행|김포|골드|인천|의정부|용인|에버라인"
+WANTED = r"분당|수인|공항|우이|신림|서해|경의|중앙|경춘|경강|GTX|광역급행|김포|골드|인천|의정부|용인|에버라인"
 ROWS = 1000
 
 
