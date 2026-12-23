@@ -149,7 +149,13 @@ def search_options(tt: Timetable, origins: list[str], dests: list[str], depart: 
             t_s, s = heapq.heappop(heap)
             if t_s != cur[s][0]:
                 continue  # 더 빠른 시각으로 이미 갱신된 항목
+            root = s   # 걷기 시작한 정류장
+            while cur[root][1][0] == "walk":
+                root = cur[root][1][1]
+            via_stop = s.startswith("B:") and not root.startswith("B:")
             for nb, w in tt.footpaths.get(s, []):
+                if via_stop and not nb.startswith("B:"):
+                    continue  # 역 → 버스 정류소 → 다른 역으로 걸어서 공식 환승시간을 건너뛰지 않는다
                 if t_s + w < best.get(nb, INF):
                     cur[nb] = (t_s + w, ("walk", s, w))
                     best[nb] = t_s + w

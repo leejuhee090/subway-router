@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import re
 import threading
 
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ DEFAULT_BUFFERS = {
 }
 # 빠른 경로는 기본 여유, 안전 경로는 여유를 1.5배로 늘려 탐색한다.
 SAFETY_LEVELS = (("fastest", 1.0), ("robust", 1.5))
+LINE_PREFIX = re.compile(r"^(\d+호선|수인분당선|경의중앙선|경춘선|경강선|서해선) ")
 MAX_SLOWER = 30 * 60  # 덜 갈아타는 경로라도 가장 빠른 경로보다 이만큼 넘게 늦으면 보여주지 않는다 (가정)
 NEAR_M = 300  # 이 거리 이내 정류소끼리는 도보 환승으로 연결 (가정)
 
@@ -74,7 +76,7 @@ class Planner:
                  extra_footpaths=(), mode_buffers: dict | None = None, max_rides: int = 4,
                  bus_stops_xlsx=None, bus_route_xlsx=None, bus_service_by_route=None,
                  bus_basic_xlsx=None, bus_service_xlsx=None, bus_route_id_xlsx=None,
-                 station_name_coords_csvs=(), extra_stations_csv=None):
+                 station_name_coords_csvs=(), extra_stations_csv=None, korail_xlsx=()):
         from load_seoul import load as load_subway
         from stations import load_station_coords, load_station_coords_by_name
         from bus_stops import load_bus_stops
@@ -92,17 +94,21 @@ class Planner:
             service = {**service, **(bus_service_by_route or {})}
             bus_defs = list(bus_defs) + build_route_defs(load_route_stops(bus_route_xlsx), service)
 
-        tt, codes = load_subway(subway_csv, transfer_csv, daytype=daytype, transfer_buffer=60)
+        tt, codes = load_subway(subway_csv, transfer_csv, daytype=daytype, transfer_buffer=60, korail_paths=korail_xlsx)
         tt.mode_buffers = {**DEFAULT_BUFFERS, **(mode_buffers or {})}
-        names = {sid: f"{line}호선 {name}" for (line, name), sids in codes.items() for sid in sids}
+        names = {sid: f"{line}호선 {name}" for (line, name), sids in codes.items() if line.isdigit() for sid in sids}
+        names.update({sid: " ".join(sid.split(":")[1:]) for sids in codes.values() for sid in sids if sid.startswith("K:")})
         # 시간표가 없는 노선의 역: 이름과 좌표만 있다. 열차 경로는 없고, 버스·도보로만 이어진다.
         extra_coords = {}
         if extra_stations_csv:
+            from load_korail import RENAMED
             from stations import load_extra_stations
             for line, name, lat, lon in load_extra_stations(extra_stations_csv):
-                sid = f"X:{line}:{name}"
-                names.setdefault(sid, f"{line} {name}")
-                extra_coords[sid] = (lat, lon)
+                name = RENAMED.get(name, name)
+                sids = codes.get((line, name)) or {f"X:{line}:{name}"}   # 시간표가 있으면 그 역의 좌표로만 쓴다
+                for sid in sids:
+                    names.setdefault(sid, f"{line} {name}")
+                    extra_coords[sid] = (lat, lon)
         if bus_stops_xlsx:
             bus_coords, bus_names = load_bus_stops(bus_stops_xlsx)
             names.update(bus_names)
@@ -122,7 +128,13 @@ class Planner:
         for path in station_name_coords_csvs:  # 호선·역명으로 맞추는 좌표 (예: 9호선 2·3단계)
             found, _missing = load_station_coords_by_name(path, names)
             coords.update(found)
-        coords.update(extra_coords)
+        coords = {**extra_coords, **coords}
+        for sid in names:  # 좌표 자료에 없는 코레일 역은 걸어서 갈아타는 같은 이름의 역 좌표를 쓴다
+            if sid.startswith("K:") and sid not in coords:
+                same = [nb for nb, _ in tt.footpaths.get(sid, ())
+                        if nb in coords and short_name(names[nb]) == short_name(names[sid])]
+                if same:
+                    coords[sid] = coords[min(same)]
         coords.update(stop_coords or {})
         for a, b, secs in nearby_pairs(coords, NEAR_M):
             if a.startswith("B:") or b.startswith("B:"):
@@ -231,9 +243,8 @@ def ride_title(name: str, detail, names: dict[str, str], estimated=()) -> str:
 
 
 def short_name(name: str) -> str:
-    """'2호선 선릉' → '선릉'. 버스 정류소 이름은 그대로 둔다."""
-    head, _, tail = name.partition("호선 ")
-    return tail if tail and head.isdigit() else name
+    """'2호선 선릉' → '선릉', '수인분당선 서현' → '서현'. 버스 정류소 이름은 그대로 둔다."""
+    return LINE_PREFIX.sub("", name)
 
 
 def format_plan(plan: Plan | None, names: dict[str, str], estimated=()) -> str:

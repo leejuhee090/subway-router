@@ -10,6 +10,7 @@
   var INF = Infinity;
   var SAFETY_LEVELS = [['fastest', 1.0], ['robust', 1.5]];
   var MAX_RIDES = 4;
+  var LINE_PREFIX = /^(\d+호선|수인분당선|경의중앙선|경춘선|경강선|서해선) /;
   var MAX_SLOWER = 30 * 60;  // planner.MAX_SLOWER와 같다
 
   function PlaceError(message, candidates) {
@@ -27,7 +28,7 @@
   }
 
   function plainName(disp) {
-    return disp.replace(/\s*\(\d+\)$/, '').replace(/^\d+호선\s*/, '').replace(/ /g, '');
+    return shortName(disp.replace(/\s*\(\d+\)$/, '')).replace(/ /g, '');
   }
 
   // (시각, 이름) 순서의 최소 힙 (도보 단계용)
@@ -229,8 +230,12 @@
         var top = heap.pop();  // 가장 이른 (시각, 이름) 항목 (raptor.py의 heapq와 같은 순서)
         var tS = top[0], s = top[1];
         if (tS !== cur.get(s)[0]) continue;  // 더 빠른 시각으로 이미 갱신된 항목
+        var root = s;  // 걷기 시작한 정류장
+        while (cur.get(root)[1][0] === 'walk') root = cur.get(root)[1][1];
+        var viaStop = s.indexOf('B:') === 0 && root.indexOf('B:') !== 0;
         (self.footpaths[s] || []).forEach(function (p) {
           var nb = p[0], w = p[1];
+          if (viaStop && nb.indexOf('B:') !== 0) return;  // 역 → 버스 정류소 → 다른 역으로 걸어서 공식 환승시간을 건너뛰지 않는다
           var b = best.has(nb) ? best.get(nb) : INF;
           if (tS + w < b) {
             cur.set(nb, [tS + w, ['walk', s, w]]);
@@ -345,7 +350,7 @@
   }
 
   // '2호선 선릉' → '선릉'
-  function shortName(name) { return name.replace(/^\d+호선 /, ''); }
+  function shortName(name) { return name.replace(LINE_PREFIX, ''); }
 
   // 역·정류소 이름 찾기 (stations.py의 find_stations / find_bus_stops와 같은 규칙)
   Engine.prototype.findStations = function (query, busOnly, limit) {
@@ -362,6 +367,14 @@
   };
 
   // app.py의 resolve와 같은 규칙. 이름이 정해지지 않으면 PlaceError (후보 목록 포함)
+  // app._split_places: 이름만 같고 서로 다른 곳인지 (예: 2호선 신촌과 경의중앙선 신촌)
+  Engine.prototype._splitPlaces = function (ids) {
+    var foot = this.footpaths;
+    return ids.length > 1 && ids.some(function (sid) {
+      return /^[KX]/.test(sid) && !(foot[sid] || []).some(function (p) { return ids.indexOf(p[0]) !== -1; });
+    });
+  };
+
   Engine.prototype.resolve = function (query, givenId, label) {
     if (givenId) {
       if (!Object.prototype.hasOwnProperty.call(this.names, givenId)) {
@@ -374,7 +387,9 @@
     if (cands.length === 1) return [cands[0][0]];
     var q = query.replace(/ /g, '');
     var exact = cands.filter(function (c) { return c[0].indexOf('B:') !== 0 && plainName(c[1]) === q; });
-    if (exact.length) return exact.map(function (c) { return c[0]; });
+    var ids = exact.map(function (c) { return c[0]; });
+    if (ids.length && !this._splitPlaces(ids)) return ids;
+    if (exact.length) cands = exact;
     var flag = label === '출발' ? '--from-id' : '--to-id';
     throw new PlaceError(label + ": '" + query + "' 후보가 여러 개입니다. " + flag + ' 로 하나를 고르세요.', cands);
   };
@@ -410,7 +425,7 @@
       way = shortName(nm(detail[1])) + ' 방면 (' + shortName(nm(detail[2])) + '행)';
     }
     return { type: detail[0], line: line, way: way, title: line + (way ? ' ' + way : ''),
-             lineNo: detail[0] === 'subway' ? parseInt(parts[0], 10) : null,
+             lineName: detail[0] === 'subway' ? parts[0] : null,
              from: shortName(nm(sg[2])), to: shortName(nm(sg[3])), dep: fmt(sg[4]), arr: fmt(sg[5]), stops: detail[3] };
   };
 

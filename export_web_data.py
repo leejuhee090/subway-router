@@ -76,11 +76,15 @@ def solve_case(pick) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", type=int, default=0, help="검증용 기준값 개수 (0이면 생략)")
+    ap.add_argument("--out", type=Path, default=OUT, help="저장할 폴더")
+    ap.add_argument("--without-korail", action="store_true", help="코레일 시각표를 빼고 만든다 (이용 조건 확인 전 공개용)")
     args = ap.parse_args(argv)
+    out = args.out
 
-    planner = build_planner()
+    planner = build_planner({k: v for k, v in FILES.items()
+                             if not (args.without_korail and k.startswith("korail_"))})
     tt = planner.tt
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
 
     footpaths = {s: [[nb, w] for nb, w in lst] for s, lst in tt.footpaths.items() if lst}
     data = {
@@ -92,7 +96,7 @@ def main(argv=None) -> int:
         "bus_routes": export_bus(planner.names),
         "footpaths": footpaths,
     }
-    path = OUT / "data.json"
+    path = out / "data.json"
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"{path}: {path.stat().st_size / 1e6:.2f} MB, 지하철 노선 {len(data['subway_routes'])}, "
           f"버스 노선 {len(data['bus_routes'])}, 정류소 {len(planner.names)}")
@@ -113,9 +117,9 @@ def main(argv=None) -> int:
         _planner = planner                       # fork한 프로세스가 적재된 시간표를 그대로 쓴다
         with multiprocessing.get_context("fork").Pool() as pool:
             cases = pool.map(solve_case, picks, chunksize=5)
-        (OUT / "parity.json").write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
+        (out / "parity.json").write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
         found = sum(1 for c in cases if c["fastest"] is not None)
-        print(f"검증 기준값 {len(cases)}개 (경로 있음 {found}개) → {OUT / 'parity.json'}")
+        print(f"검증 기준값 {len(cases)}개 (경로 있음 {found}개) → {out / 'parity.json'}")
     return 0
 
 

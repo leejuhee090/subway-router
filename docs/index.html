@@ -83,8 +83,9 @@
   }
 
   // 지하철 호선 색 (서울 지하철 노선도 색에 맞춤)
-  var LINE = { 1: '#0052a4', 2: '#00a84d', 3: '#ef7c1c', 4: '#00a5de', 5: '#996cac',
-               6: '#cd7c2f', 7: '#747f00', 8: '#e6186c', 9: '#bdb092' };
+  var LINE = { '1호선': '#0052a4', '2호선': '#00a84d', '3호선': '#ef7c1c', '4호선': '#00a5de', '5호선': '#996cac',
+               '6호선': '#cd7c2f', '7호선': '#747f00', '8호선': '#e6186c', '9호선': '#bdb092',
+               '수인분당선': '#fabe00', '경의중앙선': '#77c4a3', '경춘선': '#178c72', '경강선': '#0054a6', '서해선': '#8fc31f' };
 
   function render(result) {
     var box = document.getElementById('result'), first = result.options[0];
@@ -101,7 +102,7 @@
         var v = engine.segmentView(sg, p.details[k]);
         var row = el(card, 'div', 'seg ' + v.type);
         if (v.type === 'walk') { row.textContent = v.title + ' · ' + v.from + ' → ' + v.to; return; }
-        if (v.lineNo) row.style.borderLeftColor = LINE[v.lineNo];
+        if (v.lineName) row.style.borderLeftColor = LINE[v.lineName];
         el(row, 'b', '', v.line);
         if (v.way) el(row, 'span', 'way', ' ' + v.way);
         el(row, 'div', '', v.dep + ' ' + v.from + ' → ' + v.arr + ' ' + v.to + ' (' + v.stops + '정거장)');

@@ -11,6 +11,7 @@
 |---|---|
 | `raptor.py` | RAPTOR 탐색. 방향 무관 최단 도착, 수단별 환승 여유, 안전 배수, 정류장 운행 구간 |
 | `load_seoul.py` | 서울교통공사 시간표 CSV + 환승 CSV → 탐색 입력. 자정 표기와 빈 값 처리 |
+| `load_korail.py` | 코레일 전동열차 시각표 xlsx → 수인분당선·경의중앙선·경춘선·서해선·경강선 노선. 급행 통과역·자정 처리, 줄임말 역명 변환 |
 | `stations.py` | 1~8호선 역 좌표 로드, 9호선 2·3단계 좌표 로드(호선·역명 매칭), 역·정류소 이름으로 찾기 (선택용) |
 | `bus_stops.py` | 서울시 버스정류소 위치 xlsx (11,223개, 정류소 ID `B:` + ARS_ID) |
 | `bus_routes.py` | 서울시 노선별 정류소 xlsx → 노선 정의 (정류소 순서, 거리 기반 구간시간 추정, 노선 키 ROUTE_ID) |
@@ -27,11 +28,11 @@
 | `app.py` | 명령줄 실행 도구. 역·정류소 이름으로 출발·도착을 고르고 경로를 출력. `--realtime`은 본인 키 필요 |
 | `check_data.py` | `data/` 파일 존재·열림·행 수·기준일 점검. 90일 넘은 자료에 경고 |
 | `run_case.py` | 첫 테스트 케이스 (석촌고분 → 홍대입구, 평일) |
-| `test_raptor.py`, `test_app.py` | 테스트 42개 (RAPTOR 4 + 앱 38, 합성 데이터와 실제 파일 케이스). 전부 통과 + 엔진 검증 300/300 (`web_engine_test.js`) |
+| `test_raptor.py`, `test_app.py` | 테스트 52개 (RAPTOR 4 + 앱 48, 합성 데이터와 실제 파일 케이스). 전부 통과 + 엔진 검증 300/300 (`web_engine_test.js`) |
 
 ## 페이지 데이터 다시 만들기 (원본 데이터가 있어야 함)
 ```bash
-python3 export_web_data.py --cases 300   # docs/data/data.json, parity.json 생성 (약 2분)
+python3 export_web_data.py --cases 300 --without-korail   # docs/data/data.json, parity.json 생성 (약 1분). 옵션을 빼면 코레일 노선 포함
 node web_engine_test.js                  # 엔진 결과가 Python과 300/300 일치하는지 확인
 ```
 정적 페이지는 `docs/` 폴더를 그대로 올리면 된다 (GitHub Pages: main 브랜치, /docs 폴더).
@@ -93,7 +94,7 @@ print(format_plan(r.fastest, p.names)); print(format_plan(r.robust, p.names))
 - 무작위 버스 정류소 30곳 × 목적지 2곳 × 출발 2회 (총 116개 경로): 시간 순서가 모두 맞고(도착 ≥ 출발, 구간 순서 정상), 100개에 버스 구간이 들어간다.
   - 예: 묵2동주민센터 → 7호선 먹골 → 태릉입구 → 버스 2114 → 봉화산 → 6호선 연신내 → 합정 → 2호선 홍대입구 (08:00 출발, 08:41 도착)
 - 1~8호선 역 좌표 276개를 시간표 역사코드와 맞춤.
-- 테스트 49개 통과 (`test_raptor.py` 4, `test_app.py` 45). `app.py` CLI로 석촌고분 → 홍대입구 08:00 → 08:48 재현 확인.
+- 테스트 52개 통과 (`test_raptor.py` 4, `test_app.py` 48). `app.py` CLI로 석촌고분 → 홍대입구 08:00 → 08:48 재현 확인.
 
 ## 데이터 현황
 | 데이터 | 상태 |
@@ -109,6 +110,7 @@ print(format_plan(r.fastest, p.names)); print(format_plan(r.robust, p.names))
 | 9호선 2·3단계 역 좌표 (서울교통공사, OA-22447, 2026-01-31 기준) | 받음 (`data/raw_9line_coords/`). 언주~중앙보훈병원 13개, 호선·역명으로 맞춤 |
 | 9호선 1단계(개화~신논현) 역 좌표 | **없음**. 서울 열린데이터에서 찾은 다른 역 목록·좌표 후보(OA-22449, 22497, 22501, 22462, 22500, 22477)는 좌표 파일이 아니었다 |
 | 시간표 없는 노선의 역 (경의중앙선 54, 수인분당선 61, 경춘선 19, 경강선 10) | 받음 (`data/raw_extra_stations/extra_stations.csv`, 국가철도공단 역사정보 15013205, 2021-04-09 기준). 역 이름·좌표만 있고 열차 시간표가 없어서 검색만 되며, 열차 경로는 계산되지 않는다. 신분당선·공항철도·우이신설·신림선·서해선·GTX-A는 좌표가 없어 제외 |
+| 코레일 전동열차 시각표 (한국철도공사 홈페이지, 수인분당선 2026-08-22, 경의중앙선·경춘선·서해선 2026-09-01, 경강선 2026-03-23부터) | 받음 (`data/raw_korail_20260901/`). 홈페이지 저작권정책에 '공공누리 제4유형(출처표시·상업적 이용금지·변경금지)' 표시가 있다. **공개 페이지 데이터(`docs/data/`)에는 아직 넣지 않았다** |
 | 버스 실시간 도착 (서울시, data.go.kr 15000314) | 문서만 확인, 키 필요 |
 | 지하철 실시간 도착 (서울 열린데이터) | 키 필요 |
 | TAGO 노선정보 (15098529) | 문서만 확인, 키 필요 (배차간격·첫막차 정확 값) |
@@ -126,6 +128,7 @@ print(format_plan(r.fastest, p.names)); print(format_plan(r.robust, p.names))
 - 혼잡도, 운행 취소, 우회 노선은 다루지 않는다.
 - **가정값 목록 (실데이터로 아직 검증 안 됨)**
   - 지하철 방향 매핑: 상행→UP, 하행→DOWN, 내선→IN, 외선→OUT (`realtime.py`의 `SUBWAY_DIRECTION`). 실시간 응답으로 확인 필요. 특히 2호선은 시간표의 OUT이 시계방향(잠실→강남→신도림)이라 '내선=시계방향' 정의와 반대다. 키를 받으면 2호선부터 확인한다.
+  - 공식 환승시간 자료에 없는 환승역(선정릉, 수원, 인천, 회기, 용산, 대곡, 구리, 별내, 이매, 소사, 초지, 부천종합운동장 등)은 4분, 4호선과 수인분당선이 승강장을 같이 쓰는 8개 역은 1분으로 본다 (`load_korail.py`).
   - 환승 여유 60/180/240초, 도보 우회계수 1.3, 근접 300m, 버스 속도 15km/h.
   - 버스 배차간격·첫차·막차는 2026-11 자료의 공식 값을 쓴다 (추정 아님). 2024 스냅샷 추정은 2026 파일이 없을 때만 쓴다.
 - 자료 기준일: 지하철 시간표 2026-09-01 (101일 전, 최신 자료 확인 필요), 노선 기본정보 2026-11-02 (39일 전), 2024-04 스냅샷 (오래됨, fallback용). `check_data.py`가 이 경고를 출력한다.
@@ -136,6 +139,7 @@ print(format_plan(r.fastest, p.names)); print(format_plan(r.robust, p.names))
 | 경로 (`data/` 아래) | 내용 | 받는 곳 |
 |---|---|---|
 | `raw_20260901/subway_timetable_20260901.csv` | 지하철 시간표 (cp949) | 공공데이터포털 15098251 |
+| `raw_korail_20260901/*.xlsx` | 코레일 전동열차 시각표 (파일 이름은 `app.py`의 `FILES` 참고) | https://www.korail.com/ticket/reserve/train-timeTable |
 | `raw_transfer/transfer_distance_time.csv` | 환승 소요시간 | 공공데이터포털 15044419 |
 | `raw_station_coords/station_coords.csv` | 1~8호선 역 좌표 | 공공데이터포털 15099316 (받은 파일 이름을 이 이름으로 바꾸기) |
 | `raw_9line_coords/서울교통공사_9호선2_3단계_지하철역_위경도_좌표_20260131.csv` | 9호선 2·3단계 역 좌표 | [서울 열린데이터광장 OA-22447](https://data.seoul.go.kr/dataList/OA-22447/F/1/datasetView.do) (파일 2번) |

@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Engine } = require('./docs/engine.js');
 
-const dir = path.join(__dirname, 'docs', 'data');
+const dir = process.argv[4] || path.join(__dirname, 'docs', 'data');
 const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
 const all = JSON.parse(fs.readFileSync(path.join(dir, 'parity.json'), 'utf8'));
 // 나눠서 동시에 돌릴 수 있다: node web_engine_test.js 0 4  (4조각 중 0번)

@@ -23,6 +23,10 @@ MIN_ROWS = {  # 파일이 대략 이 정도 행 수는 있어야 정상이라고
     "bus_service": 500,
     "bus_route_id": 500,
     "bus_basic": 500,
+    "korail_suin": 100,
+    "korail_weekday": 40,
+    "korail_holiday": 40,
+    "korail_gyeonggang": 20,
     "line9_coords": 10,
     "extra_stations": 100,
 }
