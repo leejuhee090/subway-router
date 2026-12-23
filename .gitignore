@@ -2,3 +2,5 @@
 /data/
 __pycache__/
 *.pyc
+/tago_raw/
+/tago_raw.zip

@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import random
 from pathlib import Path
 
-from app import FILES, build_planner, run
+from app import FILES, build_planner, describe
 from bus_data import expand_trips
 from bus_routes import build_route_defs, load_route_stops
 from bus_service import load_service_2026
@@ -57,14 +58,33 @@ def export_subway(tt):
     return out
 
 
+_planner = None
+
+
+def solve_case(pick) -> dict:
+    o, d, depart = pick
+    names = _planner.names
+    res = _planner.plan([o], [d], depart)
+    return {
+        "origin": o, "dest": d, "depart": depart,
+        "fastest": res.fastest.arrival if res.fastest else None,
+        "robust": res.robust.arrival if res.robust else None,
+        "text": describe(_planner, names[o], names[d], [o], [d], depart, res),
+    }
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", type=int, default=0, help="검증용 기준값 개수 (0이면 생략)")
+    ap.add_argument("--out", type=Path, default=OUT, help="저장할 폴더")
+    ap.add_argument("--without-korail", action="store_true", help="코레일 시각표를 빼고 만든다 (이용 조건 확인 전 공개용)")
     args = ap.parse_args(argv)
+    out = args.out
 
-    planner = build_planner()
+    planner = build_planner({k: v for k, v in FILES.items()
+                             if not (args.without_korail and k.startswith("korail_"))})
     tt = planner.tt
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
 
     footpaths = {s: [[nb, w] for nb, w in lst] for s, lst in tt.footpaths.items() if lst}
     data = {
@@ -76,7 +96,7 @@ def main(argv=None) -> int:
         "bus_routes": export_bus(planner.names),
         "footpaths": footpaths,
     }
-    path = OUT / "data.json"
+    path = out / "data.json"
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"{path}: {path.stat().st_size / 1e6:.2f} MB, 지하철 노선 {len(data['subway_routes'])}, "
           f"버스 노선 {len(data['bus_routes'])}, 정류소 {len(planner.names)}")
@@ -86,25 +106,20 @@ def main(argv=None) -> int:
         stops = sorted(planner.names)
         subway = [s for s in stops if not s.startswith("B:")]
         bus = [s for s in stops if s.startswith("B:")]
-        cases = []
+        picks = []
         for _ in range(args.cases):
             pool_o = subway if rnd.random() < 0.5 else bus
             pool_d = subway if rnd.random() < 0.5 else bus
             o, d = rnd.choice(pool_o), rnd.choice(pool_d)
-            if o == d:
-                continue
-            depart = rnd.randrange(5 * 3600, 24 * 3600, 60)
-            res = planner.plan([o], [d], depart)
-            text = run(planner, planner.names[o], planner.names[d], depart, src_id=o, dst_id=d)
-            cases.append({
-                "origin": o, "dest": d, "depart": depart,
-                "fastest": res.fastest.arrival if res.fastest else None,
-                "robust": res.robust.arrival if res.robust else None,
-                "text": text,
-            })
-        (OUT / "parity.json").write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
+            if o != d:
+                picks.append((o, d, rnd.randrange(5 * 3600, 24 * 3600, 60)))
+        global _planner
+        _planner = planner                       # fork한 프로세스가 적재된 시간표를 그대로 쓴다
+        with multiprocessing.get_context("fork").Pool() as pool:
+            cases = pool.map(solve_case, picks, chunksize=5)
+        (out / "parity.json").write_text(json.dumps(cases, ensure_ascii=False), encoding="utf-8")
         found = sum(1 for c in cases if c["fastest"] is not None)
-        print(f"검증 기준값 {len(cases)}개 (경로 있음 {found}개) → {OUT / 'parity.json'}")
+        print(f"검증 기준값 {len(cases)}개 (경로 있음 {found}개) → {out / 'parity.json'}")
     return 0
 
 

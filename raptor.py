@@ -86,9 +86,16 @@ class Timetable:
 
 
 def search(tt: Timetable, origins: list[str], dests: list[str], depart: int, max_rides: int = 4):
-    """출발 정류장 집합 → 도착 정류장 집합 중 가장 빨리 도착하는 경로.
+    """출발 정류장 집합 → 도착 정류장 집합 중 가장 빨리 도착하는 경로. 반환: (도착초, 구간 리스트) 또는 None."""
+    options = search_options(tt, origins, dests, depart, max_rides)
+    return options[0][:2] if options else None
 
-    반환: (도착초, 구간 리스트) 또는 None.
+
+def search_options(tt: Timetable, origins: list[str], dests: list[str], depart: int, max_rides: int = 4) -> list:
+    """탑승 횟수별 최단 도착 경로 중, 더 많이 타는 만큼 더 빨리 도착하는 것만 모은다.
+
+    반환: [(도착초, 구간 리스트, 상세 리스트), ...]. 빠른 순서이고, 뒤로 갈수록 늦지만 덜 갈아탄다.
+    상세는 구간과 순서가 같다: 탑승이면 (수단, 다음 정차역, 종착역, 이동 정거장 수), 도보면 None.
     구간: ('walk', 출발역, 도착역, 도보초) / ('ride', 노선명, 승차역, 하차역, 출발초, 도착초)
     """
     # 라벨 = (도착초, 이유). 이유: ('start',) | ('walk', 앞역, 도보초) | ('ride', 노선, 운행, 승차순번, 승차역, 하차순번)
@@ -142,7 +149,13 @@ def search(tt: Timetable, origins: list[str], dests: list[str], depart: int, max
             t_s, s = heapq.heappop(heap)
             if t_s != cur[s][0]:
                 continue  # 더 빠른 시각으로 이미 갱신된 항목
+            root = s   # 걷기 시작한 정류장
+            while cur[root][1][0] == "walk":
+                root = cur[root][1][1]
+            via_stop = s.startswith("B:") and not root.startswith("B:")
             for nb, w in tt.footpaths.get(s, []):
+                if via_stop and not nb.startswith("B:"):
+                    continue  # 역 → 버스 정류소 → 다른 역으로 걸어서 공식 환승시간을 건너뛰지 않는다
                 if t_s + w < best.get(nb, INF):
                     cur[nb] = (t_s + w, ("walk", s, w))
                     best[nb] = t_s + w
@@ -154,18 +167,24 @@ def search(tt: Timetable, origins: list[str], dests: list[str], depart: int, max
         if not marked:
             break
 
-    # 4) 도착 후보 중 가장 빠른 것 (같은 시각이면 환승 적은 쪽)
-    best_t, best_k, best_d = INF, None, None
+    # 4) 탑승 횟수(k)를 늘려 가며, 앞의 결과보다 빨라질 때만 후보로 남긴다
+    options, best_t = [], INF
     for k, tau in enumerate(rounds):
+        best_d = None
         for d in dests:
             if d in tau and tau[d][0] < best_t:
-                best_t, best_k, best_d = tau[d][0], k, d
-    if best_k is None:
-        return None
+                best_t, best_d = tau[d][0], d
+        if best_d is not None:
+            options.append((best_t, *_trace(tt, rounds, k, best_d)))
+    options.reverse()
+    return options
 
-    # 5) 역추적
+
+def _trace(tt: Timetable, rounds: list, k: int, dest: str) -> tuple[list, list]:
+    """라벨을 거꾸로 따라가 (구간 리스트, 상세 리스트)를 만든다."""
     segs: list[tuple] = []
-    s, k = best_d, best_k
+    details: list = []
+    s = dest
     while True:
         _, why = rounds[k][s]
         if why[0] == "start":
@@ -173,6 +192,7 @@ def search(tt: Timetable, origins: list[str], dests: list[str], depart: int, max
         if why[0] == "walk":
             _, frm, w = why
             segs.append(("walk", frm, s, w))
+            details.append(None)
             s = frm
         else:
             _, r, trip, bj, bstop, aj = why
@@ -181,6 +201,8 @@ def search(tt: Timetable, origins: list[str], dests: list[str], depart: int, max
                 "ride", route.name, bstop, s,
                 route.trips[trip].times[bj][1], route.trips[trip].times[aj][0],
             ))
+            details.append((route.mode, route.stops[bj + 1], route.stops[-1], aj - bj))
             s, k = bstop, k - 1
     segs.reverse()
-    return best_t, segs
+    details.reverse()
+    return segs, details

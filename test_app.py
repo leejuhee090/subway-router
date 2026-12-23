@@ -385,6 +385,77 @@ def test_service_2026_real_files():
     assert (d.first_min, d.last_min, d.headway_min, d.estimated) == (300, 23 * 60 + 15, 13, False)
 
 
+# ---------- 시간표 없는 노선의 역 (검색만 되고 열차 경로는 없음) ----------
+def test_extra_stations_without_timetable_searchable_not_routable():
+    from app import FILES, build_planner, run
+    if not (FILES["subway_csv"].exists() and FILES["extra_stations"].exists()):
+        return
+    files = {k: v for k, v in FILES.items() if not k.startswith("korail_")}
+    p = build_planner(files)
+    hits = p.find_station("서현")
+    assert hits == [("X:수인분당선:서현", "수인분당선 서현")], hits
+    text = run(p, "서현", "홍대입구", 8 * 3600, src_id="X:수인분당선:서현", dst_id="2:0239")
+    assert "열차 시간표가 없는 역" in text and "08:" not in text.split("출발 시각 08:00")[1], text
+
+
+# ---------- 코레일 시각표 ----------
+def test_korail_sheet_parsing():
+    from datetime import time
+    from load_korail import parse_sheet
+    rows = [
+        ("시발역", "죽전  ", "죽전", "죽전", None), ("종착역", "수원시", "수원시", "수원시", None),
+        ("열차번호", "K1", "K3", "K5", None),
+        ("죽전", "   ", None, None, None), (None, time(8, 0), time(23, 50), time(0, 5), None),
+        ("보정", time(8, 3), None, time(0, 8), None), (None, time(8, 3, 30), time(23, 53), time(0, 8, 30), None),
+        ("수원시", time(8, 10), time(0, 0), time(0, 15), None), (None, "   ", None, None, None),
+        ("시발역", "다음 표", None, None, None), ("종착역", "x", None, None, None), ("열차번호", "K9", None, None, None),
+    ]
+    local, express, night = parse_sheet(rows)
+    assert local == ("K1", False, [(hm(8), hm(8), "죽전"), (hm(8, 3), hm(8, 3) + 30, "보정"),
+                                   (hm(8, 10), hm(8, 10), "수원시청")])
+    assert express == ("K3", True, [(hm(23, 50), hm(23, 50), "죽전"), (hm(24), hm(24), "수원시청")])   # 보정 통과, 자정
+    assert night[2][0][0] == hm(24, 5) and night[2][-1][1] == hm(24, 15)
+
+
+def test_korail_lines_real_data():
+    from app import FILES, PlaceError, build_planner, resolve, run
+    if not (FILES["subway_csv"].exists() and FILES["korail_suin"].exists() and FILES["korail_weekday"].exists()):
+        return
+    p = build_planner()
+    assert not [s for s in p.names if s.startswith("X:")]                 # 좌표만 있고 시간표가 없는 역이 남지 않는다
+    for r in p.tt.routes:
+        if r.name.startswith(("수인분당선", "경의중앙선", "경춘선", "경강선", "서해선")):
+            for t in r.trips:
+                flat = [x for pair in t.times for x in pair]
+                assert flat == sorted(flat), (r.name, flat)
+    text = run(p, "선릉", "홍대입구", hm(16, 51))
+    assert "[가장 빠름] 17:32 도착 · 41분 · 환승 1회" in text and "수인분당선 선정릉 방면 (왕십리행)" in text, text
+    assert "[환승 최소] 17:37 도착" in text, text
+    text = run(p, "대곡", "소사", hm(10))
+    assert "서해선" in text and "10:28 도착 · 28분 · 환승 없음" in text, text
+    assert "수인분당선" in run(p, "서현", "홍대입구", hm(9))
+    # 이름만 같고 다른 곳이면 고르게 한다. 환승역이면 함께 쓴다.
+    for name in ("신촌", "양평"):
+        try:
+            resolve(p, name, None, "출발")
+            raise AssertionError(f"{name}: 서로 다른 역이라 골라야 함")
+        except PlaceError as e:
+            assert len(e.candidates) == 2, e.candidates
+    assert len(resolve(p, "왕십리", None, "출발")) == 4
+
+
+def test_walk_does_not_hop_through_bus_stop():
+    """버스 정류소를 징검다리로 써서 역 사이 공식 환승시간보다 빨리 갈아타지 않는다."""
+    tt = Timetable(transfer_buffer=60)
+    tt.add_route(Route("R1", ["9:P", "9:X"], make_trips(480, 480, 60, [0, 5])))
+    tt.add_route(Route("R2", ["2:X", "2:Q"], make_trips(487, 499, 6, [0, 5])))     # 08:07, 08:13, 08:19
+    tt.add_footpath("9:X", "2:X", 300)
+    tt.add_footpath("9:X", "B:1", 50)
+    tt.add_footpath("B:1", "2:X", 50)
+    t, segs = search(tt, ["9:P"], ["2:Q"], hm(8))
+    assert t == hm(8, 18) and ("walk", "9:X", "2:X", 300) in segs, segs
+
+
 # ---------- 시간표 표기 (자정, 빈 값) ----------
 def test_timetable_time_parsing():
     from load_seoul import parse_hms, unwrap_midnight
@@ -439,7 +510,8 @@ def test_live_etas_uses_fake_fetch_and_reports_failures():
 def test_format_plan_marks_estimated_bus():
     from planner import Plan
     names = {"B:24001": "강남역", "B:24010": "역삼역"}
-    plan = Plan("fastest", 30000, [("ride", "100100118", "B:24001", "B:24010", 28800, 30000)])
+    plan = Plan("fastest", 30000, [("ride", "100100118", "B:24001", "B:24010", 28800, 30000)],
+                [("bus", "B:24010", "B:24010", 1)])
     tagged = format_plan(plan, names, estimated={"100100118"})
     plain = format_plan(plan, names, estimated=())
     assert "(배차 추정)" in tagged and "(배차 추정)" not in plain
@@ -479,7 +551,7 @@ def test_run_end_to_end_real_data():
     p = build_planner()
     text = run(p, "석촌고분", "홍대입구", parse_depart("08:00"))
     assert "출발 석촌고분" in text.split("\n")[0]
-    assert "[fastest]" in text or "경로 없음" in text
+    assert "[가장 빠름" in text or "경로 없음" in text
 
 
 # ---------- 9호선 2·3단계 좌표 (호선·역명 매칭) ----------
@@ -517,7 +589,7 @@ def test_web_api_ok_ambiguous_and_bad_input():
     stub = types.SimpleNamespace(planner=build_planner())
     api = lambda **q: Handler.route_api(stub, {k: [v] for k, v in q.items()})
     ok = api(**{"from": "석촌고분", "to": "홍대입구", "time": "08:00"})
-    assert ok["ok"] and "[fastest] 도착 08:48" in ok["text"]
+    assert ok["ok"] and "08:48 도착" in ok["text"]
     amb = api(**{"from": "홍대", "to": "석촌고분", "time": "08:00"})
     assert not amb["ok"] and amb["side"] == "from" and len(amb["candidates"]) > 1
     picked = api(**{"from": "홍대", "to": "석촌고분", "time": "08:00", "from_id": "2:0239"})
@@ -551,8 +623,91 @@ def test_run_realtime_without_keys_still_routes():
         for k, v in old.items():
             if v is not None:
                 os.environ[k] = v
-    assert "[fastest] 도착 08:48" in text and "실시간 반영: 0건" in text
+    assert "08:48 도착" in text and "실시간 반영: 0건" in text
     assert "SEOUL_OPEN_KEY" in text  # 키가 없다는 안내가 나와야 함
+
+
+# ---------- 화면에 보여줄 경로 고르기 ----------
+def test_options_show_direct_route_next_to_faster_transfer():
+    tt = Timetable(transfer_buffer=60)
+    tt.add_route(Route("2호선 OUT 완행", ["2:A", "2:B", "2:C", "2:D"], make_trips(480, 480, 60, [0, 2, 20, 40])))
+    tt.add_route(Route("9호선 DOWN 급행", ["2:B", "2:D"], make_trips(485, 485, 60, [0, 10])))
+    names = {f"2:{x}": f"2호선 {x}역" for x in "ABCD"}
+    res = Planner(tt, names).plan(["2:A"], ["2:D"], hm(8))
+    assert [(p.label, p.arrival, p.rides) for p in res.options] == [
+        ("가장 빠름", hm(8, 15), 2), ("환승 최소", hm(8, 40), 1)], res.options
+    assert res.options[0].arrival == res.fastest.arrival
+    text = format_plan(res.options[1], names)
+    assert text == ("[환승 최소] 08:40 도착 · 40분 · 환승 없음\n"
+                    "  2호선 B역 방면 (D역행): A역 08:00 → D역 08:40 (3정거장)"), text
+
+
+def test_options_hide_much_slower_direct_route():
+    tt = Timetable(transfer_buffer=60)
+    tt.add_route(Route("2호선 OUT 완행", ["2:A", "2:B", "2:D"], make_trips(480, 480, 60, [0, 2, 90])))
+    tt.add_route(Route("9호선 DOWN 급행", ["2:B", "2:D"], make_trips(485, 485, 60, [0, 10])))
+    res = Planner(tt).plan(["2:A"], ["2:D"], hm(8))
+    assert [p.label for p in res.options] == ["가장 빠름"]
+
+
+def test_options_add_relaxed_transfer_when_different():
+    tt = Timetable(transfer_buffer=60)
+    tt.add_route(Route("R1", ["9:P", "9:X"], make_trips(480, 480, 60, [0, 6])))
+    tt.add_route(Route("R2", ["9:X", "9:Q"], make_trips(487, 493, 6, [0, 5])))
+    res = Planner(tt).plan(["9:P"], ["9:Q"], hm(8))
+    assert [(p.label, p.arrival) for p in res.options] == [
+        ("가장 빠름 · 환승 최소", hm(8, 12)), ("환승 여유", hm(8, 18))]
+
+
+def test_seolleung_to_hongdae_real_data():
+    from app import FILES, build_planner, run
+    if not FILES["subway_csv"].exists():
+        return
+    p = build_planner()
+    text = run(p, "선릉", "홍대입구", hm(16, 51))
+    assert "17:37 도착" in text and "역삼 방면 (성수행)" in text and "OUT" not in text, text
+
+
+# ---------- TAGO 내려받기 (응답은 흉내 낸 것) ----------
+def test_fetch_tago_resumes_and_hides_key():
+    import contextlib
+    import io
+    import json
+    import tempfile
+    from pathlib import Path
+    from urllib.parse import parse_qs, urlparse
+    import fetch_tago
+    calls, limit = [], [3]
+
+    def reply(body, code="00"):
+        return io.BytesIO(json.dumps({"response": {"header": {"resultCode": code}, "body": body}}).encode())
+
+    def opener(url, timeout):
+        q = parse_qs(urlparse(url).query, keep_blank_values=True)
+        assert q["serviceKey"] == ["SECRET+/="]
+        if "SttnList" in url:
+            page = int(q["pageNo"][0])       # 두 쪽으로 나뉜 목록
+            rows = [{"subwayStationId": "A1", "subwayRouteName": "신분당선"}, {"subwayStationId": "B1", "subwayRouteName": "2호선"}]
+            return reply({"items": {"item": rows[page - 1]}, "totalCount": 2})
+        if len(calls) >= limit[0]:
+            return reply({}, "22")
+        calls.append((q["subwayStationId"][0], q["dailyTypeCode"][0], q["upDownTypeCode"][0]))
+        return reply({"items": "", "totalCount": 0} if calls[-1][2] == "D" else {"items": {"item": [{"depTime": "053000"}]}, "totalCount": 1})
+
+    with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as printed:
+        out = Path(d) / "tago_raw"
+        try:
+            fetch_tago.run("SECRET+/=", out, ["01", "02"], opener=opener, pause=0)
+            raise AssertionError("한도에서 멈춰야 함")
+        except fetch_tago.Stop as e:
+            assert "한도" in str(e)
+        limit[0] = 99
+        assert fetch_tago.run("SECRET+/=", out, ["01", "02"], opener=opener, pause=0) == (1, 4)   # 남은 것만
+        assert calls == [("A1", "01", "U"), ("A1", "01", "D"), ("A1", "02", "U"), ("A1", "02", "D")]
+        assert json.loads((out / "A1_01_U.json").read_text()) == [{"depTime": "053000"}]
+        saved = "".join(f.read_text() for f in out.glob("*"))
+        assert "SECRET" not in saved + printed.getvalue()
+        assert fetch_tago.pack(out).exists()
 
 
 if __name__ == "__main__":

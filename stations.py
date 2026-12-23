@@ -73,3 +73,15 @@ def load_station_coords_by_name(path: Path, names: dict[str, str]) -> tuple[dict
         else:
             out[sid] = (float(r["위도"]), float(r["경도"]))
     return out, missing
+
+
+def load_extra_stations(path) -> list[tuple[str, str, float, float]]:
+    """시간표 없는 노선의 역 목록 (호선, 역명, 위도, 경도). UTF-8 CSV, 첫 줄은 머리글."""
+    import csv
+    out = []
+    with open(path, encoding="utf-8", newline="") as fh:
+        for row in list(csv.reader(fh))[1:]:
+            if len(row) < 4 or not row[0] or not row[1]:
+                continue
+            out.append((row[0].strip(), row[1].strip(), float(row[2]), float(row[3])))
+    return out

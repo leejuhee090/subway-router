@@ -15,8 +15,16 @@
   button:disabled { background: #9bb8e8; }
   #cands button { background: #fff; color: #1f6feb; border: 1px solid #1f6feb;
                   font-size: 14px; padding: 8px; margin-top: 6px; text-align: left; }
-  #result { white-space: pre-wrap; background: #fff; border: 1px solid #ddd; border-radius: 8px;
-            padding: 12px; margin-top: 16px; font-size: 14px; line-height: 1.5; display: none; }
+  .plan { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 14px; margin-top: 12px; }
+  .plan:first-child { border-color: #1f6feb; }
+  .tag { font-size: 13px; font-weight: 600; color: #1f6feb; }
+  .sum { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; }
+  .sum b { font-size: 22px; }
+  .sum span, .diff { font-size: 14px; color: #555; }
+  .seg { border-left: 4px solid #999; padding: 2px 0 2px 10px; margin-top: 10px; font-size: 15px; line-height: 1.5; }
+  .seg.walk { border-left-style: dotted; color: #666; font-size: 14px; }
+  .seg .way { color: #555; font-size: 13px; }
+  .note { font-size: 13px; color: #555; margin-top: 12px; white-space: pre-wrap; }
   #error { color: #b00020; margin-top: 12px; font-size: 14px; white-space: pre-wrap; }
   #status { color: #555; font-size: 13px; margin-top: 12px; }
   .hint { color: #777; font-size: 12px; margin-top: 18px; line-height: 1.5; }
@@ -37,7 +45,8 @@
 <div id="error"></div>
 <div id="result"></div>
 <p class="hint">계산은 이 기기 안에서 합니다. 서버로 검색어를 보내지 않습니다.<br>
-지하철은 평일 시간표(서울교통공사, 2026-09-01 기준)입니다. 버스 배차는 2024년 자료로 추정한 값이며 실제와 다를 수 있습니다.
+지하철은 평일 시간표(서울교통공사, 2026-09-01 기준)입니다. 버스는 2026년 11월 배차간격으로 계산해서 실제 도착 시각과 다를 수 있습니다.
+수인분당선·신분당선·공항철도 등은 시간표가 없어서 경로에 나오지 않습니다. 더 빠른 길이 빠질 수 있습니다.
 9호선 1단계(개화~신논현) 역은 좌표가 없어서 버스·도보 연결이 되지 않습니다.</p>
 <script src="engine.js"></script>
 <script>
@@ -65,9 +74,46 @@
     show('error', '데이터를 불러오지 못했습니다: ' + e.message);
   });
 
+  function el(parent, tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    parent.appendChild(e);
+    return e;
+  }
+
+  // 지하철 호선 색 (서울 지하철 노선도 색에 맞춤)
+  var LINE = { '1호선': '#0052a4', '2호선': '#00a84d', '3호선': '#ef7c1c', '4호선': '#00a5de', '5호선': '#996cac',
+               '6호선': '#cd7c2f', '7호선': '#747f00', '8호선': '#e6186c', '9호선': '#bdb092',
+               '수인분당선': '#fabe00', '경의중앙선': '#77c4a3', '경춘선': '#178c72', '경강선': '#0054a6', '서해선': '#8fc31f' };
+
+  function render(result) {
+    var box = document.getElementById('result'), first = result.options[0];
+    if (!first) el(box, 'div', 'plan', '경로를 찾지 못했습니다.');
+    result.options.forEach(function (p, i) {
+      var card = el(box, 'section', 'plan');
+      el(card, 'div', 'tag', p.label);
+      var sum = el(card, 'div', 'sum');
+      el(sum, 'b', '', p.minutes + '분');
+      el(sum, 'span', '', SubwayEngine.fmt(p.arrival) + ' 도착 · ' + p.transfers);
+      var late = p.minutes - first.minutes;
+      if (i) el(card, 'div', 'diff', late > 0 ? '가장 빠른 경로보다 ' + late + '분 늦음' : '도착 시각은 가장 빠른 경로와 같음');
+      p.segments.forEach(function (sg, k) {
+        var v = engine.segmentView(sg, p.details[k]);
+        var row = el(card, 'div', 'seg ' + v.type);
+        if (v.type === 'walk') { row.textContent = v.title + ' · ' + v.from + ' → ' + v.to; return; }
+        if (v.lineName) row.style.borderLeftColor = LINE[v.lineName];
+        el(row, 'b', '', v.line);
+        if (v.way) el(row, 'span', 'way', ' ' + v.way);
+        el(row, 'div', '', v.dep + ' ' + v.from + ' → ' + v.arr + ' ' + v.to + ' (' + v.stops + '정거장)');
+      });
+    });
+    if (result.message) el(box, 'div', 'note', result.message);
+  }
+
   function search() {
     show('error', ''); show('cands', '');
-    document.getElementById('result').style.display = 'none';
+    show('result', '');
     var src = document.getElementById('from').value.trim();
     var dst = document.getElementById('to').value.trim();
     var time = t.value || '08:00';
@@ -75,9 +121,7 @@
     var depart = parseInt(parts[0], 10) * 3600 + parseInt(parts[1], 10) * 60;
     try {
       var out = engine.route(src, dst, depart, state.fromId, state.toId);
-      var res = document.getElementById('result');
-      res.textContent = out.text;
-      res.style.display = 'block';
+      render(out.result);
     } catch (e) {
       if (!(e instanceof SubwayEngine.PlaceError)) throw e;
       show('error', e.message.split('\n')[0]);

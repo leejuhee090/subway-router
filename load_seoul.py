@@ -16,6 +16,8 @@ from pathlib import Path
 from raptor import Route, Timetable, Trip
 
 ENCODING = "cp949"
+# 환승 CSV에서 옛 표기로 적힌 노선
+TRANSFER_LINE = {("수서", "국철"): "수인분당선", ("석계", "경원선"): "1호선"}
 
 
 def parse_hms(s: str | None) -> int | None:
@@ -47,8 +49,11 @@ def read_csv(path: Path) -> list[dict]:
 
 
 def load(timetable_csv: Path, transfer_csv: Path, daytype: str = "DAY",
-         transfer_buffer: int = 60, include_express: bool = True):
-    """반환: (Timetable, codes) — codes[(호선, 역사명)] = {정류장ID, ...}. 정류장ID = '호선:역사코드'."""
+         transfer_buffer: int = 60, include_express: bool = True, korail_paths=()):
+    """반환: (Timetable, codes) — codes[(호선, 역사명)] = {정류장ID, ...}. 정류장ID = '호선:역사코드'.
+
+    korail_paths가 있으면 코레일 노선도 함께 넣는다 (load_korail 참고, 정류장ID = 'K:호선:역명').
+    """
     trains: dict[tuple, list] = defaultdict(list)
     codes: dict[tuple, set] = defaultdict(set)
 
@@ -82,10 +87,17 @@ def load(timetable_csv: Path, transfer_csv: Path, daytype: str = "DAY",
         kind = "급행" if express == "1" else "완행"
         tt.add_route(Route(f"{line}호선 {direction} {kind}", list(seq), trip_list))
 
+    if korail_paths:
+        from load_korail import assumed_transfers, load_korail
+        for route in load_korail(korail_paths, daytype, codes):
+            tt.add_route(route)
+        for a, b, secs in assumed_transfers(codes):
+            tt.add_footpath(a, b, secs)
+
     for r in read_csv(transfer_csv):
         name = r["환승역명"]
         a_line = r["호선"]
-        b_line = r["환승노선"].replace("호선", "")
+        b_line = TRANSFER_LINE.get((name, r["환승노선"]), r["환승노선"]).replace("호선", "")
         mm, ss = r["환승소요시간"].strip().split(":")
         secs = int(mm) * 60 + int(ss)
         for a in codes.get((a_line, name), ()):

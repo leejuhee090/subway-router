@@ -10,6 +10,8 @@
   var INF = Infinity;
   var SAFETY_LEVELS = [['fastest', 1.0], ['robust', 1.5]];
   var MAX_RIDES = 4;
+  var LINE_PREFIX = /^(\d+호선|수인분당선|경의중앙선|경춘선|경강선|서해선) /;
+  var MAX_SLOWER = 30 * 60;  // planner.MAX_SLOWER와 같다
 
   function PlaceError(message, candidates) {
     this.message = message;
@@ -26,7 +28,7 @@
   }
 
   function plainName(disp) {
-    return disp.replace(/\s*\(\d+\)$/, '').replace(/^\d+호선\s*/, '').replace(/ /g, '');
+    return shortName(disp.replace(/\s*\(\d+\)$/, '')).replace(/ /g, '');
   }
 
   // (시각, 이름) 순서의 최소 힙 (도보 단계용)
@@ -164,7 +166,7 @@
     this.bufTab = tab;
   };
 
-  // raptor.search와 같은 RAPTOR 탐색. 반환: {arrival, segs} 또는 null.
+  // raptor.search_options와 같은 RAPTOR 탐색. 반환: [{arrival, segs, details}, ...] (빠른 순, 뒤로 갈수록 덜 갈아탄다)
   Engine.prototype.search = function (origins, dests, depart) {
     var self = this;
     var cur = new Map();
@@ -228,8 +230,12 @@
         var top = heap.pop();  // 가장 이른 (시각, 이름) 항목 (raptor.py의 heapq와 같은 순서)
         var tS = top[0], s = top[1];
         if (tS !== cur.get(s)[0]) continue;  // 더 빠른 시각으로 이미 갱신된 항목
+        var root = s;  // 걷기 시작한 정류장
+        while (cur.get(root)[1][0] === 'walk') root = cur.get(root)[1][1];
+        var viaStop = s.indexOf('B:') === 0 && root.indexOf('B:') !== 0;
         (self.footpaths[s] || []).forEach(function (p) {
           var nb = p[0], w = p[1];
+          if (viaStop && nb.indexOf('B:') !== 0) return;  // 역 → 버스 정류소 → 다른 역으로 걸어서 공식 환승시간을 건너뛰지 않는다
           var b = best.has(nb) ? best.get(nb) : INF;
           if (tS + w < b) {
             cur.set(nb, [tS + w, ['walk', s, w]]);
@@ -245,32 +251,37 @@
       if (marked.size === 0) break;
     }
 
-    // 4) 도착 후보 중 가장 빠른 것 (같으면 환승이 적은 쪽)
-    var bestT = INF, bestK = null, bestD = null;
+    // 4) 탑승 횟수(k)를 늘려 가며, 앞의 결과보다 빨라질 때만 후보로 남긴다
+    var options = [], bestT = INF;
     rounds.forEach(function (tau, k) {
+      var bestD = null;
       dests.forEach(function (d) {
-        if (tau.has(d) && tau.get(d)[0] < bestT) { bestT = tau.get(d)[0]; bestK = k; bestD = d; }
+        if (tau.has(d) && tau.get(d)[0] < bestT) { bestT = tau.get(d)[0]; bestD = d; }
       });
+      if (bestD !== null) options.push(self._trace(rounds, k, bestD, bestT));
     });
-    if (bestK === null) return null;
+    return options.reverse();
+  };
 
-    // 5) 역추적
-    var segs = [], s2 = bestD, k2 = bestK;
+  // 라벨을 거꾸로 따라가 구간과 상세(수단, 다음 정차역, 종착역, 정거장 수)를 만든다
+  Engine.prototype._trace = function (rounds, k, dest, arrival) {
+    var segs = [], details = [], s = dest;
     for (;;) {
-      var why2 = rounds[k2].get(s2)[1];
-      if (why2[0] === 'start') break;
-      if (why2[0] === 'walk') {
-        segs.push(['walk', why2[1], s2, why2[2]]);
-        s2 = why2[1];
+      var why = rounds[k].get(s)[1];
+      if (why[0] === 'start') break;
+      if (why[0] === 'walk') {
+        segs.push(['walk', why[1], s, why[2]]);
+        details.push(null);
+        s = why[1];
       } else {
-        var route2 = self.routes[why2[1]], trip2 = why2[2], bj2 = why2[3], bstop2 = why2[4], aj = why2[5];
-        segs.push(['ride', route2.name, bstop2, s2, self.dep(route2, trip2, bj2), self.arr(route2, trip2, aj)]);
-        s2 = bstop2;
-        k2 -= 1;
+        var route = this.routes[why[1]], trip = why[2], bj = why[3], bstop = why[4], aj = why[5];
+        segs.push(['ride', route.name, bstop, s, this.dep(route, trip, bj), this.arr(route, trip, aj)]);
+        details.push([route.mode, route.stops[bj + 1], route.stops[route.stops.length - 1], aj - bj]);
+        s = bstop;
+        k -= 1;
       }
     }
-    segs.reverse();
-    return { arrival: bestT, segs: segs };
+    return { arrival: arrival, segs: segs.reverse(), details: details.reverse() };
   };
 
   Engine.prototype._diagnose = function (origins, depart) {
@@ -300,16 +311,46 @@
       this.safety = 1.0;
     }
     var make = function (label) {
-      var r = found[label];
+      var r = found[label][0];
       return r ? { label: label, arrival: r.arrival, segments: r.segs } : null;
     };
     var fastest = make('fastest');
     return {
       fastest: fastest,
       robust: make('robust'),
-      message: fastest ? '' : this._diagnose(origins, depart)
+      options: chooseOptions(found, depart),
+      message: fastest ? '' : (origins.concat(dests).some(function (s) { return s.indexOf('X:') === 0; })
+        ? '열차 시간표가 없는 역이 포함되어 열차 경로를 계산할 수 없습니다.'
+        : this._diagnose(origins, depart))
     };
   };
+
+  function toPlan(label, o, depart) {
+    var rides = o.segs.filter(function (s) { return s[0] === 'ride'; }).length;
+    return { label: label, arrival: o.arrival, segments: o.segs, details: o.details, depart: depart, rides: rides,
+             minutes: Math.floor(o.arrival / 60) - Math.floor(depart / 60),
+             transfers: rides > 1 ? '환승 ' + (rides - 1) + '회' : '환승 없음' };
+  }
+
+  // planner.choose_options: 화면에 보여줄 경로와 이름표. 빠른 경로가 항상 맨 위다.
+  function chooseOptions(found, depart) {
+    var all = found.fastest, out = [];
+    all.forEach(function (o, i) {
+      if (i && o.arrival - all[0].arrival > MAX_SLOWER) return;
+      var tags = [];
+      if (i === 0) tags.push('가장 빠름');
+      if (i === all.length - 1) tags.push('환승 최소');
+      out.push(toPlan(tags.join(' · ') || '환승 적음', o, depart));
+    });
+    var r = found.robust[0];
+    if (out.length && r && out.every(function (p) { return JSON.stringify(p.segments) !== JSON.stringify(r.segs); })) {
+      out.push(toPlan('환승 여유', r, depart));
+    }
+    return out;
+  }
+
+  // '2호선 선릉' → '선릉'
+  function shortName(name) { return name.replace(LINE_PREFIX, ''); }
 
   // 역·정류소 이름 찾기 (stations.py의 find_stations / find_bus_stops와 같은 규칙)
   Engine.prototype.findStations = function (query, busOnly, limit) {
@@ -326,6 +367,14 @@
   };
 
   // app.py의 resolve와 같은 규칙. 이름이 정해지지 않으면 PlaceError (후보 목록 포함)
+  // app._split_places: 이름만 같고 서로 다른 곳인지 (예: 2호선 신촌과 경의중앙선 신촌)
+  Engine.prototype._splitPlaces = function (ids) {
+    var foot = this.footpaths;
+    return ids.length > 1 && ids.some(function (sid) {
+      return /^[KX]/.test(sid) && !(foot[sid] || []).some(function (p) { return ids.indexOf(p[0]) !== -1; });
+    });
+  };
+
   Engine.prototype.resolve = function (query, givenId, label) {
     if (givenId) {
       if (!Object.prototype.hasOwnProperty.call(this.names, givenId)) {
@@ -338,7 +387,9 @@
     if (cands.length === 1) return [cands[0][0]];
     var q = query.replace(/ /g, '');
     var exact = cands.filter(function (c) { return c[0].indexOf('B:') !== 0 && plainName(c[1]) === q; });
-    if (exact.length) return exact.map(function (c) { return c[0]; });
+    var ids = exact.map(function (c) { return c[0]; });
+    if (ids.length && !this._splitPlaces(ids)) return ids;
+    if (exact.length) cands = exact;
     var flag = label === '출발' ? '--from-id' : '--to-id';
     throw new PlaceError(label + ": '" + query + "' 후보가 여러 개입니다. " + flag + ' 로 하나를 고르세요.', cands);
   };
@@ -349,31 +400,44 @@
     var nm = function (ids) { return ids.map(function (s) { return names[s] || s; }).join(', '); };
     var out = ['출발 ' + srcText + ' (' + nm(origins) + ') → 도착 ' + dstText + ' (' + nm(dests) + ')',
                '출발 시각 ' + fmt(depart)];
-    out.push(this._formatPlan(result.fastest));
-    if (result.robust && (!result.fastest || result.robust.arrival !== result.fastest.arrival)) {
-      out.push('[robust] 환승 여유를 늘린 경로:');
-      out.push(this._formatPlan(result.robust));
-    }
+    result.options.forEach(function (p) { out.push('', self._formatPlan(p)); });
+    if (!result.options.length) out.push('경로 없음');
     if (result.message) out.push('※ ' + result.message);
-    var used = [result.fastest, result.robust].some(function (p) {
-      return p && p.segments.some(function (sg) { return sg[0] === 'ride' && self.estimatedNames.has(sg[1]); });
+    var used = result.options.some(function (p) {
+      return p.segments.some(function (sg) { return sg[0] === 'ride' && self.estimatedNames.has(sg[1]); });
     });
     if (used) out.push("※ 표시된 '(배차 추정)' 버스 구간은 2024년 노선 자료 기반 추정치입니다. 실제 시간표와 다를 수 있습니다.");
     return out.join('\n');
   };
 
+  // 구간 하나를 화면용 글자로 바꾼다. 텍스트 결과와 페이지의 카드가 같이 쓴다.
+  Engine.prototype.segmentView = function (sg, detail) {
+    var names = this.names, nm = function (s) { return names[s] || s; };
+    if (sg[0] === 'walk') {
+      return { type: 'walk', title: '도보 ' + Math.ceil(sg[3] / 60) + '분', from: nm(sg[1]), to: nm(sg[2]) };
+    }
+    var line = '', way = '', parts = sg[1].split(' ');
+    if (detail[0] === 'bus') {
+      line = '버스 ' + sg[1] + (this.estimatedNames.has(sg[1]) ? ' (배차 추정)' : '');
+    } else {
+      // 원본의 UP/DOWN/IN/OUT 대신 다음 역과 종착역으로 방향을 알려준다
+      line = parts[0] + (parts[parts.length - 1] === '급행' ? ' 급행' : '');
+      way = shortName(nm(detail[1])) + ' 방면 (' + shortName(nm(detail[2])) + '행)';
+    }
+    return { type: detail[0], line: line, way: way, title: line + (way ? ' ' + way : ''),
+             lineName: detail[0] === 'subway' ? parts[0] : null,
+             from: shortName(nm(sg[2])), to: shortName(nm(sg[3])), dep: fmt(sg[4]), arr: fmt(sg[5]), stops: detail[3] };
+  };
+
+  // planner.format_plan과 같은 텍스트
   Engine.prototype._formatPlan = function (plan) {
-    var names = this.names, self = this;
-    if (!plan) return '경로 없음';
-    var lines = ['[' + plan.label + '] 도착 ' + fmt(plan.arrival)];
-    plan.segments.forEach(function (sg) {
-      if (sg[0] === 'ride') {
-        var tag = self.estimatedNames.has(sg[1]) ? ' (배차 추정)' : '';
-        lines.push('  승차 ' + sg[1] + tag + ': ' + (names[sg[2]] || sg[2]) + ' ' + fmt(sg[4]) +
-                   ' → ' + (names[sg[3]] || sg[3]) + ' ' + fmt(sg[5]));
-      } else {
-        lines.push('  도보 ' + (names[sg[1]] || sg[1]) + ' → ' + (names[sg[2]] || sg[2]) + ' ' + sg[3] + '초');
-      }
+    var self = this;
+    var lines = ['[' + plan.label + '] ' + fmt(plan.arrival) + ' 도착 · ' + plan.minutes + '분 · ' + plan.transfers];
+    plan.segments.forEach(function (sg, i) {
+      var v = self.segmentView(sg, plan.details[i]);
+      lines.push(v.type === 'walk'
+        ? '  ' + v.title + ': ' + v.from + ' → ' + v.to
+        : '  ' + v.title + ': ' + v.from + ' ' + v.dep + ' → ' + v.to + ' ' + v.arr + ' (' + v.stops + '정거장)');
     });
     return lines.join('\n');
   };

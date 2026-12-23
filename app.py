@@ -16,7 +16,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from planner import Planner, fmt, format_plan
+from planner import Planner, fmt, format_plan, short_name
 from realtime import live_etas
 from stations import find_bus_stops
 
@@ -31,6 +31,11 @@ FILES = {
     "bus_service": DATA / "raw_bus_service_20261102" / "basic_20261102.xlsx",
     "bus_route_id": DATA / "raw_bus_service_20261102" / "route_id_20261102.xlsx",
     "bus_basic": DATA / "raw_bus_route_info" / "route_basic_2024-04.xlsx",   # 2026 파일이 없을 때만 쓴다
+    "extra_stations": DATA / "raw_extra_stations" / "extra_stations.csv",
+    "korail_suin": DATA / "raw_korail_20260901" / "suin_bundang_20260822.xlsx",
+    "korail_weekday": DATA / "raw_korail_20260901" / "gyeongui_gyeongchun_seohae_weekday_20260901.xlsx",
+    "korail_holiday": DATA / "raw_korail_20260901" / "gyeongui_gyeongchun_seohae_holiday_20260901.xlsx",
+    "korail_gyeonggang": DATA / "raw_korail_20260901" / "gyeonggang_20260323.xlsx",
     "line9_coords": DATA / "raw_9line_coords" / "서울교통공사_9호선2_3단계_지하철역_위경도_좌표_20260131.csv",
 }
 KST = timezone(timedelta(hours=9))
@@ -49,6 +54,8 @@ def build_planner(files: dict[str, Path] = FILES, daytype: str = "DAY") -> Plann
         bus_basic_xlsx=have("bus_basic"),
         bus_service_xlsx=have("bus_service"),
         bus_route_id_xlsx=have("bus_route_id"),
+        extra_stations_csv=have("extra_stations"),
+        korail_xlsx=[p for k, p in files.items() if k.startswith("korail_") and p.exists()],
         station_name_coords_csvs=[files["line9_coords"]] if files["line9_coords"].exists() else [],
     )
 
@@ -88,8 +95,9 @@ def resolve(planner: Planner, query: str, given_id: str | None, label: str) -> l
     q = query.replace(" ", "")
     exact_subway = [(sid, disp) for sid, disp in cands
                     if not sid.startswith("B:") and _plain_name(disp) == q]
-    if exact_subway:
+    if exact_subway and not _split_places(planner, [sid for sid, _ in exact_subway]):
         return [sid for sid, _ in exact_subway]
+    cands = exact_subway or cands
     lines = "\n".join(f"  {sid}  {disp}" for sid, disp in cands)
     raise PlaceError(f"{label}: '{query}' 후보가 여러 개입니다. {flag} 로 하나를 고르세요.\n{lines}", cands)
 
@@ -97,17 +105,19 @@ def resolve(planner: Planner, query: str, given_id: str | None, label: str) -> l
 def _plain_name(disp: str) -> str:
     """'9호선 석촌고분' → '석촌고분', '석촌고분역 (24178)' → '석촌고분역'."""
     name = re.sub(r"\s*\(\d+\)$", "", disp)
-    return re.sub(r"^\d+호선\s*", "", name).replace(" ", "")
+    return short_name(name).replace(" ", "")
+
+
+def _split_places(planner: Planner, sids: list[str]) -> bool:
+    """이름만 같고 서로 다른 곳인지 (예: 2호선 신촌과 경의중앙선 신촌). 환승 통로로 이어지지 않으면 다른 곳이다."""
+    return any(sid[0] in "KX" and not any(nb in sids for nb, _ in planner.tt.footpaths.get(sid, ()))
+               for sid in sids) if len(sids) > 1 else False
 
 
 def run(planner: Planner, src: str, dst: str, depart: int, *, src_id=None, dst_id=None,
         realtime: bool = False, fetch_bus=None, fetch_subway=None) -> str:
     origins = resolve(planner, src, src_id, "출발")
     dests = resolve(planner, dst, dst_id, "도착")
-    out = [f"출발 {src} ({', '.join(planner.names.get(s, s) for s in origins)})"
-           f" → 도착 {dst} ({', '.join(planner.names.get(s, s) for s in dests)})",
-           f"출발 시각 {fmt(depart)}"]
-
     etas, notes = [], []
     if realtime:
         bus_routes = sorted({r.key for r in planner.tt.routes
@@ -117,22 +127,32 @@ def run(planner: Planner, src: str, dst: str, depart: int, *, src_id=None, dst_i
         etas, notes = live_etas(planner, origins, bus_routes, subway_names, fetch_bus, fetch_subway)
 
     result = planner.plan(origins, dests, depart, realtime=etas)
+    text = describe(planner, src, dst, origins, dests, depart, result)
+    if realtime:
+        text += "".join(f"\n{line}" for line in [f"실시간 반영: {len(etas)}건", *(f"※ {n}" for n in notes)])
+    return text
+
+
+def describe(planner: Planner, src: str, dst: str, origins, dests, depart: int, result) -> str:
+    """계산 결과를 화면용 텍스트로 바꾼다 (docs/engine.js의 describe와 같은 글자)."""
+    out = [f"출발 {src} ({', '.join(planner.names.get(s, s) for s in origins)})"
+           f" → 도착 {dst} ({', '.join(planner.names.get(s, s) for s in dests)})",
+           f"출발 시각 {fmt(depart)}"]
     estimated = planner.estimated_names
-    out.append(format_plan(result.fastest, planner.names, estimated))
-    if result.robust is not None and (result.fastest is None
-                                      or result.robust.arrival != result.fastest.arrival):
-        out.append("[robust] 환승 여유를 늘린 경로:")
-        out.append(format_plan(result.robust, planner.names, estimated))
-    if result.message:
+    if result.options:
+        for p in result.options:
+            out.append("")
+            out.append(format_plan(p, planner.names, estimated))
+    else:
+        out.append("경로 없음")
+    if result.fastest is None and any(s.startswith("X:") for s in origins + dests):
+        out.append("※ 열차 시간표가 없는 역이 포함되어 열차 경로를 계산할 수 없습니다.")
+    elif result.message:
         out.append(f"※ {result.message}")
     used_estimated = any(seg[0] == "ride" and seg[1] in estimated
-                         for p in (result.fastest, result.robust) if p is not None
-                         for seg in p.segments)
+                         for p in result.options for seg in p.segments)
     if used_estimated:
         out.append("※ 표시된 '(배차 추정)' 버스 구간은 2024년 노선 자료 기반 추정치입니다. 실제 시간표와 다를 수 있습니다.")
-    if realtime:
-        out.append(f"실시간 반영: {len(etas)}건")
-        out.extend(f"※ {n}" for n in notes)
     return "\n".join(out)
 
 
