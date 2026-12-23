@@ -668,6 +668,48 @@ def test_seolleung_to_hongdae_real_data():
     assert "17:37 도착" in text and "역삼 방면 (성수행)" in text and "OUT" not in text, text
 
 
+# ---------- TAGO 내려받기 (응답은 흉내 낸 것) ----------
+def test_fetch_tago_resumes_and_hides_key():
+    import contextlib
+    import io
+    import json
+    import tempfile
+    from pathlib import Path
+    from urllib.parse import parse_qs, urlparse
+    import fetch_tago
+    calls, limit = [], [3]
+
+    def reply(body, code="00"):
+        return io.BytesIO(json.dumps({"response": {"header": {"resultCode": code}, "body": body}}).encode())
+
+    def opener(url, timeout):
+        q = parse_qs(urlparse(url).query, keep_blank_values=True)
+        assert q["serviceKey"] == ["SECRET+/="]
+        if "SttnList" in url:
+            page = int(q["pageNo"][0])       # 두 쪽으로 나뉜 목록
+            rows = [{"subwayStationId": "A1", "subwayRouteName": "신분당선"}, {"subwayStationId": "B1", "subwayRouteName": "2호선"}]
+            return reply({"items": {"item": rows[page - 1]}, "totalCount": 2})
+        if len(calls) >= limit[0]:
+            return reply({}, "22")
+        calls.append((q["subwayStationId"][0], q["dailyTypeCode"][0], q["upDownTypeCode"][0]))
+        return reply({"items": "", "totalCount": 0} if calls[-1][2] == "D" else {"items": {"item": [{"depTime": "053000"}]}, "totalCount": 1})
+
+    with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as printed:
+        out = Path(d) / "tago_raw"
+        try:
+            fetch_tago.run("SECRET+/=", out, ["01", "02"], opener=opener, pause=0)
+            raise AssertionError("한도에서 멈춰야 함")
+        except fetch_tago.Stop as e:
+            assert "한도" in str(e)
+        limit[0] = 99
+        assert fetch_tago.run("SECRET+/=", out, ["01", "02"], opener=opener, pause=0) == (1, 4)   # 남은 것만
+        assert calls == [("A1", "01", "U"), ("A1", "01", "D"), ("A1", "02", "U"), ("A1", "02", "D")]
+        assert json.loads((out / "A1_01_U.json").read_text()) == [{"depTime": "053000"}]
+        saved = "".join(f.read_text() for f in out.glob("*"))
+        assert "SECRET" not in saved + printed.getvalue()
+        assert fetch_tago.pack(out).exists()
+
+
 if __name__ == "__main__":
     ok = 0
     for name, fn in list(globals().items()):
